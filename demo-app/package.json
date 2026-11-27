@@ -1,0 +1,9 @@
+{
+  "name": "flaglens-demo-storefront",
+  "private": true,
+  "description": "A small storefront that reads Flagsmith flags from three SDKs. Used to demo FlagLens.",
+  "dependencies": {
+    "flagsmith": "^9.0.0",
+    "flagsmith-nodejs": "^6.0.0"
+  }
+}

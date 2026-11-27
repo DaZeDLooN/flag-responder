@@ -1,0 +1,257 @@
+{
+  "name": "flaglens",
+  "displayName": "FlagLens for Flagsmith",
+  "description": "See, audit and toggle your self-hosted Flagsmith flags without leaving VS Code. Community extension.",
+  "version": "0.1.0",
+  "publisher": "lionelserrao",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lionelserrao/flaglens"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other",
+    "Linters"
+  ],
+  "keywords": [
+    "flagsmith",
+    "feature flags",
+    "feature toggles",
+    "self-hosted",
+    "remote config"
+  ],
+  "icon": "media/icon.png",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "flaglens.connect",
+        "title": "Connect to Flagsmith",
+        "category": "FlagLens",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "flaglens.disconnect",
+        "title": "Disconnect and forget API key",
+        "category": "FlagLens"
+      },
+      {
+        "command": "flaglens.selectEnvironment",
+        "title": "Switch environment",
+        "category": "FlagLens",
+        "icon": "$(server-environment)"
+      },
+      {
+        "command": "flaglens.refresh",
+        "title": "Refresh flags and rescan workspace",
+        "category": "FlagLens",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "flaglens.toggle",
+        "title": "Toggle flag",
+        "category": "FlagLens",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "flaglens.createFlag",
+        "title": "Create flag in Flagsmith",
+        "category": "FlagLens",
+        "icon": "$(add)"
+      },
+      {
+        "command": "flaglens.openInDashboard",
+        "title": "Open in Flagsmith dashboard",
+        "category": "FlagLens",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "flaglens.copyKey",
+        "title": "Copy flag key",
+        "category": "FlagLens"
+      },
+      {
+        "command": "flaglens.scanWorkspace",
+        "title": "Scan workspace for flag references",
+        "category": "FlagLens"
+      },
+      {
+        "command": "flaglens.publishCodeReferences",
+        "title": "Publish code references to Flagsmith",
+        "category": "FlagLens",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "flaglens.startLocal",
+        "title": "Start a local self-hosted Flagsmith (Docker)",
+        "category": "FlagLens",
+        "icon": "$(vm-running)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "flaglens",
+          "title": "FlagLens",
+          "icon": "media/flag.svg"
+        }
+      ]
+    },
+    "views": {
+      "flaglens": [
+        {
+          "id": "flaglens.flags",
+          "name": "Flags"
+        },
+        {
+          "id": "flaglens.audit",
+          "name": "Code audit"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "flaglens.flags",
+        "contents": "Connect FlagLens to any Flagsmith instance: self-hosted, private cloud or SaaS.\n[Connect to Flagsmith](command:flaglens.connect)\nNo instance yet? Run one on this machine with Docker.\n[Start local Flagsmith](command:flaglens.startLocal)",
+        "when": "!flaglens.connected"
+      },
+      {
+        "view": "flaglens.audit",
+        "contents": "Once connected, FlagLens compares the flags your code reads with the flags that exist in Flagsmith.",
+        "when": "!flaglens.connected"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "flaglens.selectEnvironment",
+          "when": "view == flaglens.flags && flaglens.connected",
+          "group": "navigation@1"
+        },
+        {
+          "command": "flaglens.createFlag",
+          "when": "view == flaglens.flags && flaglens.connected",
+          "group": "navigation@2"
+        },
+        {
+          "command": "flaglens.refresh",
+          "when": "view == flaglens.flags || view == flaglens.audit",
+          "group": "navigation@3"
+        },
+        {
+          "command": "flaglens.connect",
+          "when": "view == flaglens.flags",
+          "group": "1_connection"
+        },
+        {
+          "command": "flaglens.disconnect",
+          "when": "view == flaglens.flags && flaglens.connected",
+          "group": "1_connection"
+        },
+        {
+          "command": "flaglens.publishCodeReferences",
+          "when": "view == flaglens.audit && flaglens.connected",
+          "group": "navigation@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "flaglens.toggle",
+          "when": "viewItem == flag",
+          "group": "inline@1"
+        },
+        {
+          "command": "flaglens.openInDashboard",
+          "when": "viewItem == flag",
+          "group": "inline@2"
+        },
+        {
+          "command": "flaglens.copyKey",
+          "when": "viewItem == flag",
+          "group": "1_flag"
+        },
+        {
+          "command": "flaglens.createFlag",
+          "when": "viewItem == missingKey",
+          "group": "inline"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "flaglens.toggle",
+          "when": "false"
+        },
+        {
+          "command": "flaglens.copyKey",
+          "when": "false"
+        },
+        {
+          "command": "flaglens.openInDashboard",
+          "when": "flaglens.connected"
+        },
+        {
+          "command": "flaglens.publishCodeReferences",
+          "when": "flaglens.connected"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "FlagLens",
+      "properties": {
+        "flaglens.pollSeconds": {
+          "type": "number",
+          "default": 15,
+          "minimum": 0,
+          "description": "How often to refresh flags from Flagsmith, in seconds. 0 turns polling off."
+        },
+        "flaglens.codeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show flag state above each flag check in the editor."
+        },
+        "flaglens.confirmToggle": {
+          "type": "string",
+          "enum": [
+            "production",
+            "always",
+            "never"
+          ],
+          "default": "production",
+          "enumDescriptions": [
+            "Ask before toggling in any environment whose name contains 'prod'.",
+            "Ask before every toggle.",
+            "Never ask."
+          ],
+          "description": "When to ask for confirmation before toggling a flag."
+        },
+        "flaglens.extraPatterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra regular expressions that find flag keys in your own wrappers. The first capture group must be the flag key, for example \"isOn\\(['\\\"]([\\w-]+)['\\\"]\"."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "dev": "npm run compile && code --extensionDevelopmentPath=. ../demo-app",
+    "test": "npm run compile && node --test \"out/test/**/*.test.js\"",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^3.2.0",
+    "typescript": "^5.6.0"
+  }
+}
