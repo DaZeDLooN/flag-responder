@@ -16,6 +16,8 @@ Feature flags live in a dashboard; the code that reads them lives in an editor. 
 - **Flag debt is invisible.** Stale flags stay in code for months; flags nobody reads pile up in Flagsmith.
 - **Self-hosters get less tooling.** Flagsmith's GitHub integration is SaaS-only, its Code References scanner runs only as a GitHub Action, and there is no Flagsmith editor extension at all.
 
+Hosted flag services already ship editor extensions ([LaunchDarkly](https://github.com/launchdarkly/ld-vscode), [PostHog](https://posthog.com/docs/vscode-extension/flag-management), [DevCycle](https://devcycle.com/blog/bring-feature-flags-to-your-ide-with-the-new-vs-code-extension), [ConfigCat](https://github.com/configcat/vscode-extension-configcat)). FlagLens brings that workflow to self-hosted, open-source Flagsmith and builds on what is specific to Flagsmith: Feature Health alerts shown on the exact line with a confirmed rollback, its `STALE` and `UNHEALTHY` tags, and Code References published from any CI.
+
 ## What FlagLens does
 
 ### Flag state where you read it
@@ -67,7 +69,7 @@ The same checks run in CI through the CLI, so a pull request that reads a flag m
 Requirements: Docker, Node.js 18 or later, VS Code 1.90 or later.
 
 ```bash
-# 1. Self-hosted Flagsmith (open source) on http://localhost:8000
+# 1. Self-hosted Flagsmith (open source, pinned to 2.295.2) on http://localhost:8000
 cd self-hosted
 docker compose -p flaglens up -d
 ```
@@ -89,7 +91,7 @@ code ../demo-app
 
 5. In VS Code run **FlagLens: Connect to Flagsmith**, keep `http://localhost:8000` and paste the key. It is stored in VS Code's secret storage (your OS keychain), never in settings or files.
 
-A packaged `.vsix` is also attached to every CI run under the Actions tab.
+Prefer not to build? Download the `.vsix` from the [latest release](https://github.com/DaZeDLooN/toggle-wars/releases/latest), install it with `code --install-extension <file>.vsix` (or Extensions view, `...` menu, Install from VSIX), and open `demo-app`. Every CI run also attaches a freshly built `.vsix` under the Actions tab.
 
 ### Try the demo
 
@@ -147,6 +149,7 @@ docs/            screenshots and CI examples
 - The organisation API key lives in VS Code secret storage and is only sent to the Flagsmith URL you entered.
 - Code References uploads send file paths, line numbers and flag names, never source code.
 - Every production change asks for confirmation; the kill switch always does.
+- Text that comes from Flagsmith or from a Feature Health alert (flag names, descriptions, values, alert reasons and links) is escaped before it appears in a hover, so it cannot add links or run commands.
 - The open-source edition's organisation keys have admin rights. Use a dedicated key and revoke it when you are done.
 
 ## Limitations

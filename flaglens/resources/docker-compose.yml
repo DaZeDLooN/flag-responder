@@ -37,7 +37,7 @@ services:
       retries: 30
 
   flagsmith:
-    image: flagsmith/flagsmith:latest
+    image: flagsmith/flagsmith:2.295.2
     environment: *flagsmith-env
     ports:
       - "8000:8000"
@@ -47,7 +47,7 @@ services:
     restart: unless-stopped
 
   flagsmith-task-processor:
-    image: flagsmith/flagsmith:latest
+    image: flagsmith/flagsmith:2.295.2
     command: run-task-processor
     environment: *flagsmith-env
     depends_on:

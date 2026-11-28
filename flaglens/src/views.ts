@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { codeSpan, escapeMarkdown as esc } from './markdown';
 import { Feature } from './api';
 import { FlagStore } from './store';
 import { Usage, UsageIndex } from './usage';
@@ -61,13 +62,13 @@ export class FlagItem extends vscode.TreeItem {
       : new vscode.ThemeIcon('circle-large-outline', new vscode.ThemeColor('disabledForeground'));
     this.contextValue = 'flag';
     const tip = new vscode.MarkdownString(undefined, true);
-    tip.appendMarkdown(`**${feature.name}**\n\n`);
+    tip.appendMarkdown(`**${esc(feature.name)}**\n\n`);
     if (feature.description) {
-      tip.appendMarkdown(`${feature.description}\n\n`);
+      tip.appendMarkdown(`${esc(feature.description)}\n\n`);
     }
     for (const env of store.environments) {
       const s = store.stateFor(feature, env);
-      tip.appendMarkdown(`- ${env.name}: ${s?.enabled ? 'on' : 'off'}${s && formatValue(s.feature_state_value) ? ` (\`${formatValue(s.feature_state_value)}\`)` : ''}\n`);
+      tip.appendMarkdown(`- ${esc(env.name)}: ${s?.enabled ? 'on' : 'off'}${s && formatValue(s.feature_state_value) ? ` (${codeSpan(formatValue(s.feature_state_value))})` : ''}\n`);
     }
     this.tooltip = tip;
   }

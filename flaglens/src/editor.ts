@@ -3,6 +3,7 @@ import { closestKey } from './scanner';
 import { FlagStore, reasonText } from './store';
 import { UsageIndex, referencesIn } from './usage';
 import { formatValue } from './views';
+import { codeSpan, escapeMarkdown as esc, safeHttpUrl } from './markdown';
 
 const SELECTOR: vscode.DocumentSelector = [{ scheme: 'file' }, { scheme: 'untitled' }];
 
@@ -107,17 +108,17 @@ export class FlagHover implements vscode.HoverProvider {
     const instance = this.store.dashboardUrl ?? '';
     if (!feature) {
       const suggestion = closestKey(ref.key, this.store.byName.keys());
-      md.appendMarkdown(`$(warning) **${ref.key}** does not exist in **${this.store.project!.name}** on \`${instance}\`.\n\n`);
+      md.appendMarkdown(`$(warning) **${esc(ref.key)}** does not exist in **${esc(this.store.project!.name)}** on ${codeSpan(instance)}.\n\n`);
       md.appendMarkdown('Your SDK will fall back to its default for this key.\n\n');
       if (suggestion) {
-        md.appendMarkdown(`Did you mean **${suggestion}**?\n\n`);
+        md.appendMarkdown(`Did you mean **${esc(suggestion)}**?\n\n`);
       }
       const args = encodeURIComponent(JSON.stringify([ref.key]));
-      md.appendMarkdown(`[$(add) Create "${ref.key}" in Flagsmith](command:flaglens.createFlag?${args})`);
+      md.appendMarkdown(`[$(add) Create "${esc(ref.key)}" in Flagsmith](command:flaglens.createFlag?${args})`);
       return new vscode.Hover(md, ref.range);
     }
 
-    md.appendMarkdown(`$(flag) **${feature.name}**`);
+    md.appendMarkdown(`$(flag) **${esc(feature.name)}**`);
     if (this.store.isStale(feature)) {
       md.appendMarkdown(' · $(history) stale');
     }
@@ -125,22 +126,23 @@ export class FlagHover implements vscode.HoverProvider {
     for (const e of this.store.unhealthyEvents(feature)) {
       const reason = reasonText(e);
       md.appendMarkdown(
-        `$(flame) **Unhealthy in ${this.store.environmentName(e.environment)}**${e.provider_name ? ` (reported by ${e.provider_name})` : ''}${reason ? `: ${reason}` : ''}`,
+        `$(flame) **Unhealthy in ${esc(this.store.environmentName(e.environment))}**${e.provider_name ? ` (reported by ${esc(e.provider_name)})` : ''}${reason ? `: ${esc(reason)}` : ''}`,
       );
       for (const u of e.reason?.url_blocks ?? []) {
-        if (/^https?:\/\//.test(u.url)) {
-          md.appendMarkdown(` · [${u.title ?? 'Alert'}](${u.url})`);
+        const link = safeHttpUrl(u.url);
+        if (link) {
+          md.appendMarkdown(` · [${esc(u.title ?? 'Alert')}](${link})`);
         }
       }
       const hurt = this.store.environmentById(e.environment);
       if (hurt && this.store.stateFor(feature, hurt)?.enabled) {
         const args = encodeURIComponent(JSON.stringify([{ key: feature.name, environmentKey: hurt.api_key }]));
-        md.appendMarkdown(` · [$(debug-stop) Turn off in ${hurt.name}](command:flaglens.killSwitch?${args})`);
+        md.appendMarkdown(` · [$(debug-stop) Turn off in ${esc(hurt.name)}](command:flaglens.killSwitch?${args})`);
       }
       md.appendMarkdown('\n\n');
     }
     if (feature.description) {
-      md.appendMarkdown(`${feature.description}\n\n`);
+      md.appendMarkdown(`${esc(feature.description)}\n\n`);
     }
     md.appendMarkdown('| Environment | State | Value | Action |\n|---|---|---|---|\n');
     for (const env of this.store.environments) {
@@ -148,15 +150,16 @@ export class FlagHover implements vscode.HoverProvider {
       const args = encodeURIComponent(JSON.stringify([{ key: feature.name, environmentKey: env.api_key }]));
       const active = env.api_key === this.store.activeEnvironment?.api_key ? ' ←' : '';
       md.appendMarkdown(
-        `| ${env.name}${active} | ${s?.enabled ? '$(pass-filled) on' : '$(circle-large-outline) off'} | ${formatValue(s?.feature_state_value) ? `\`${formatValue(s?.feature_state_value)}\`` : '—'} | [toggle](command:flaglens.toggle?${args}) |\n`,
+        `| ${esc(env.name)}${active} | ${s?.enabled ? '$(pass-filled) on' : '$(circle-large-outline) off'} | ${formatValue(s?.feature_state_value) ? codeSpan(formatValue(s?.feature_state_value), true) : '—'} | [toggle](command:flaglens.toggle?${args}) |\n`,
       );
     }
-    const tags = this.store.tagsFor(feature).map((t) => `\`${t.label}\``);
+    const tags = this.store.tagsFor(feature).map((t) => codeSpan(t.label));
     const refs = this.usage.usagesOf(feature.name).length;
     md.appendMarkdown(`\n${tags.length ? `Tags: ${tags.join(' ')} · ` : ''}${refs} reference${refs === 1 ? '' : 's'} in this workspace\n\n`);
     const url = this.store.featureUrl(feature);
-    if (url) {
-      md.appendMarkdown(`[$(link-external) Open in Flagsmith](${url}) · served by \`${instance}\``);
+    const link = url ? safeHttpUrl(url) : undefined;
+    if (link) {
+      md.appendMarkdown(`[$(link-external) Open in Flagsmith](${link}) · served by ${codeSpan(instance)}`);
     }
     return new vscode.Hover(md, ref.range);
   }
