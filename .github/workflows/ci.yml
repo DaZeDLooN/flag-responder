@@ -1,0 +1,46 @@
+# FlagLens CI: compile, test, scan the demo, package the extension, attach it to releases.
+name: CI
+
+on:
+  push:
+  pull_request:
+  release:
+    types: [published]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: flaglens
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: flaglens/package-lock.json
+      - run: npm ci
+      - run: npm run compile
+      - name: Unit tests
+        run: node --test "out/test/**/*.test.js"
+      - name: Scan the demo app for flag keys
+        run: node out/cli.js scan --dir ../demo-app
+      - name: Type-check the demo app
+        run: npx tsc -p ../demo-app/tsconfig.json
+      - name: Package the extension
+        run: npx vsce package --no-dependencies -o flaglens.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flaglens-vsix
+          path: flaglens/flaglens.vsix
+      - name: Attach the extension to the GitHub release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cp flaglens.vsix "flaglens-${TAG}.vsix"
+          gh release upload "$TAG" "flaglens-${TAG}.vsix" --clobber
