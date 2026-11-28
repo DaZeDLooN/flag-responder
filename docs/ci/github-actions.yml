@@ -1,0 +1,32 @@
+# Copy to .github/workflows/flaglens.yml in your own repository.
+# Needs repository secrets FLAGSMITH_URL and FLAGSMITH_API_KEY, and a variable FLAGSMITH_PROJECT.
+# The Flagsmith instance must be reachable from GitHub's runners (or use a self-hosted runner).
+name: Flag check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  flags:
+    runs-on: ubuntu-latest
+    env:
+      FLAGSMITH_URL: ${{ secrets.FLAGSMITH_URL }}
+      FLAGSMITH_API_KEY: ${{ secrets.FLAGSMITH_API_KEY }}
+      FLAGSMITH_PROJECT: ${{ vars.FLAGSMITH_PROJECT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: DaZeDLooN/toggle-wars
+          path: .flaglens
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: cd .flaglens/flaglens && npm ci && npm run compile
+      - name: Fail on flags missing from Flagsmith or unhealthy and still on
+        run: node .flaglens/flaglens/out/cli.js check --dir . --fail-on missing,unhealthy
+      - name: Publish code references (main only)
+        if: github.ref == 'refs/heads/main'
+        run: node .flaglens/flaglens/out/cli.js publish-refs --dir .

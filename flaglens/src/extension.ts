@@ -19,7 +19,19 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   const renderStatus = () => {
-    if (store.connected) {
+    const incidents = store.connected ? store.liveIncidents() : [];
+    if (incidents.length) {
+      const first = incidents[0];
+      status.text =
+        incidents.length === 1
+          ? `$(flame) ${first.feature.name} unhealthy in ${first.environment!.name}`
+          : `$(flame) ${incidents.length} unhealthy flags still on`;
+      status.tooltip = `FlagLens: Feature Health reports problems.\n${incidents
+        .map((i) => `${i.feature.name} in ${i.environment!.name}: ${reasonText(i.event) || 'no reason given'}`)
+        .join('\n')}\nClick to review.`;
+      status.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
+      status.command = 'flaglens.showIncidents';
+    } else if (store.connected) {
       const env = store.activeEnvironment!;
       const isProd = /prod/i.test(env.name);
       status.text = `$(flag) ${store.project!.name} · ${env.name}${store.lastError ? ' $(warning)' : ''}`;
@@ -213,6 +225,35 @@ export function activate(context: vscode.ExtensionContext): void {
     editor.revealRange(first.range, vscode.TextEditorRevealType.InCenter);
   };
 
+  const showIncidents = async () => {
+    const incidents = store.liveIncidents();
+    if (!incidents.length) {
+      void vscode.window.showInformationMessage('No unhealthy flags are switched on right now.');
+      return;
+    }
+    const pick = await vscode.window.showQuickPick(
+      incidents.map((i) => ({
+        label: `$(flame) ${i.feature.name}`,
+        description: `on in ${i.environment!.name}`,
+        detail: reasonText(i.event) || undefined,
+        incident: i,
+      })),
+      { title: 'Unhealthy flags that are still on', placeHolder: 'Pick one to review in code' },
+    );
+    if (!pick) {
+      return;
+    }
+    await revealInCode(pick.incident.feature.name);
+    const env = pick.incident.environment!;
+    const choice = await vscode.window.showWarningMessage(
+      `"${pick.incident.feature.name}" is unhealthy and still on in ${env.name}.`,
+      `Turn off in ${env.name}`,
+    );
+    if (choice) {
+      await killSwitch({ key: pick.incident.feature.name, environmentKey: env.api_key });
+    }
+  };
+
   const onIncident = async ({ feature, event, environment }: Incident) => {
     const where = environment?.name ?? 'all environments';
     const why = reasonText(event);
@@ -288,6 +329,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('flaglens.toggle', toggle),
     vscode.commands.registerCommand('flaglens.createFlag', createFlag),
     vscode.commands.registerCommand('flaglens.killSwitch', killSwitch),
+    vscode.commands.registerCommand('flaglens.showIncidents', showIncidents),
     store.onIncident((i) => void onIncident(i)),
     vscode.commands.registerCommand('flaglens.openInDashboard', (arg: unknown) => {
       const feature = resolveFeature(arg);

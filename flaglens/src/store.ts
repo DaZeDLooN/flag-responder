@@ -273,6 +273,20 @@ export class FlagStore implements vscode.Disposable {
     this.healthPrimed = true;
   }
 
+  /** Unhealthy flags that are still switched on where the alert fired: the ones that hurt users now. */
+  liveIncidents(): Incident[] {
+    const out: Incident[] = [];
+    for (const feature of this.features) {
+      for (const event of this.unhealthyEvents(feature)) {
+        const environment = this.environmentById(event.environment);
+        if (environment && this.stateFor(feature, environment)?.enabled) {
+          out.push({ feature, event, environment });
+        }
+      }
+    }
+    return out;
+  }
+
   environmentById(id: number | null): Environment | undefined {
     return id === null ? undefined : this.environments.find((e) => e.id === id);
   }

@@ -2,7 +2,7 @@
   "name": "flaglens",
   "displayName": "FlagLens for Flagsmith",
   "description": "See, audit and toggle your self-hosted Flagsmith flags without leaving VS Code. Community extension.",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publisher": "lionelserrao",
   "license": "MIT",
   "repository": {
@@ -64,6 +64,12 @@
         "title": "Turn off unhealthy flag",
         "category": "FlagLens",
         "icon": "$(debug-stop)"
+      },
+      {
+        "command": "flaglens.showIncidents",
+        "title": "Show unhealthy flags",
+        "category": "FlagLens",
+        "icon": "$(flame)"
       },
       {
         "command": "flaglens.createFlag",
@@ -208,6 +214,10 @@
         {
           "command": "flaglens.killSwitch",
           "when": "false"
+        },
+        {
+          "command": "flaglens.showIncidents",
+          "when": "flaglens.connected"
         }
       ]
     },
@@ -256,12 +266,16 @@
     "watch": "tsc -watch -p ./",
     "dev": "npm run compile && node scripts/dev.js",
     "test": "npm run compile && node --test \"out/test/**/*.test.js\"",
-    "package": "vsce package --no-dependencies"
+    "package": "vsce package --no-dependencies",
+    "check": "node out/cli.js check --dir .."
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
     "@types/vscode": "^1.90.0",
     "@vscode/vsce": "^3.2.0",
     "typescript": "^5.6.0"
+  },
+  "bin": {
+    "flaglens": "./out/cli.js"
   }
 }
