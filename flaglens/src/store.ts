@@ -38,6 +38,11 @@ export class FlagStore implements vscode.Disposable {
 
   private readonly emitter = new vscode.EventEmitter<void>();
   readonly onDidChange = this.emitter.event;
+  private readonly incidentEmitter = new vscode.EventEmitter<Incident>();
+  /** Fires once for each new unhealthy report from a Feature Health provider. */
+  readonly onIncident = this.incidentEmitter.event;
+  private seenHealth = new Set<number>();
+  private healthPrimed = false;
   private timer?: NodeJS.Timeout;
   private refreshing?: Promise<void>;
 
@@ -66,7 +71,14 @@ export class FlagStore implements vscode.Disposable {
     return this.context.secrets.get(secretKeyFor(apiUrl));
   }
 
-  /** Restores the last connection on startup, silently. */
+  /** True while a saved connection exists but has not been re-established yet. */
+  reconnecting = false;
+  private retryTimer?: NodeJS.Timeout;
+
+  /**
+   * Restores the last connection on startup. VS Code starts many extensions at once and a
+   * self-hosted instance may still be booting, so retry with backoff, then quietly every minute.
+   */
   async restore(): Promise<void> {
     const saved = this.saved();
     if (!saved) {
@@ -76,13 +88,43 @@ export class FlagStore implements vscode.Disposable {
     if (!key) {
       return;
     }
-    try {
-      await this.connect(new FlagsmithClient(saved.apiUrl, key), saved.projectId, saved.environmentKey);
-    } catch (err) {
-      this.lastError = describe(err);
-      this.log.appendLine(`Could not restore connection: ${this.lastError}`);
-      this.fire();
+    const attempt = async (): Promise<boolean> => {
+      if (this.connected) {
+        return true;
+      }
+      try {
+        await this.connect(new FlagsmithClient(saved.apiUrl, key), saved.projectId, saved.environmentKey);
+        this.reconnecting = false;
+        this.lastError = undefined;
+        this.fire();
+        return true;
+      } catch (err) {
+        this.lastError = describe(err);
+        this.log.appendLine(`[${new Date().toISOString()}] Could not restore connection, will retry: ${this.lastError}`);
+        this.fire();
+        return false;
+      }
+    };
+    this.reconnecting = true;
+    for (const delay of [0, 3000, 10000, 30000]) {
+      if (delay) {
+        await new Promise((r) => setTimeout(r, delay));
+      }
+      if (!this.reconnecting) {
+        return;
+      }
+      if (await attempt()) {
+        return;
+      }
     }
+    this.retryTimer = setInterval(() => {
+      void attempt().then((ok) => {
+        if (ok && this.retryTimer) {
+          clearInterval(this.retryTimer);
+          this.retryTimer = undefined;
+        }
+      });
+    }, 60_000);
   }
 
   async connect(client: FlagsmithClient, projectId: number, environmentKey?: string): Promise<void> {
@@ -100,6 +142,11 @@ export class FlagStore implements vscode.Disposable {
       environments.find((e) => /dev/i.test(e.name)) ??
       environments[0];
     await this.persist();
+    this.reconnecting = false;
+    if (this.retryTimer) {
+      clearInterval(this.retryTimer);
+      this.retryTimer = undefined;
+    }
     await this.refresh();
     this.startPolling();
   }
@@ -116,6 +163,11 @@ export class FlagStore implements vscode.Disposable {
       await this.context.secrets.delete(secretKeyFor(saved.apiUrl));
     }
     await this.context.globalState.update(CONNECTION_KEY, undefined);
+    this.reconnecting = false;
+    if (this.retryTimer) {
+      clearInterval(this.retryTimer);
+      this.retryTimer = undefined;
+    }
     this.stopPolling();
     this.client = undefined;
     this.project = undefined;
@@ -174,6 +226,7 @@ export class FlagStore implements vscode.Disposable {
       for (const e of latest.values()) {
         this.health.set(e.feature, [...(this.health.get(e.feature) ?? []), e]);
       }
+      this.detectIncidents([...latest.values()]);
       this.lastRefreshed = new Date();
       this.lastError = undefined;
     } catch (err) {
@@ -202,6 +255,26 @@ export class FlagStore implements vscode.Disposable {
 
   isUnhealthy(feature: Feature): boolean {
     return this.unhealthyEvents(feature).length > 0 || this.tagsFor(feature).some((t) => t.type === 'UNHEALTHY');
+  }
+
+  private detectIncidents(latest: FeatureHealthEvent[]): void {
+    const recent = Date.now() - 10 * 60 * 1000;
+    for (const e of latest) {
+      if (e.type !== 'UNHEALTHY' || this.seenHealth.has(e.id)) {
+        continue;
+      }
+      this.seenHealth.add(e.id);
+      const feature = this.features.find((f) => f.id === e.feature);
+      // On the first load only surface fresh incidents, not old ones nobody resolved.
+      if (feature && (this.healthPrimed || Date.parse(e.created_at) > recent)) {
+        this.incidentEmitter.fire({ feature, event: e, environment: this.environmentById(e.environment) });
+      }
+    }
+    this.healthPrimed = true;
+  }
+
+  environmentById(id: number | null): Environment | undefined {
+    return id === null ? undefined : this.environments.find((e) => e.id === id);
   }
 
   environmentName(id: number | null): string {
@@ -271,9 +344,24 @@ export class FlagStore implements vscode.Disposable {
   }
 
   dispose(): void {
+    if (this.retryTimer) {
+      clearInterval(this.retryTimer);
+    }
     this.stopPolling();
     this.emitter.dispose();
+    this.incidentEmitter.dispose();
   }
+}
+
+export interface Incident {
+  feature: Feature;
+  event: FeatureHealthEvent;
+  environment?: Environment;
+}
+
+/** One line of human-readable reason from a Feature Health event. */
+export function reasonText(e: FeatureHealthEvent): string {
+  return (e.reason?.text_blocks ?? []).map((b) => (b.title ? `${b.title}: ${b.text}` : b.text)).join(' · ');
 }
 
 export function describe(err: unknown): string {
@@ -284,6 +372,9 @@ export function describe(err: unknown): string {
     return `${err.message}${err.body ? `: ${err.body.slice(0, 200)}` : ''}`;
   }
   if (err instanceof Error) {
+    if (err.name === 'TimeoutError' || /aborted due to timeout/i.test(err.message)) {
+      return 'Flagsmith did not answer within 15 seconds.';
+    }
     if (/fetch failed|ECONNREFUSED/i.test(err.message + String((err as { cause?: unknown }).cause ?? ''))) {
       return 'Could not reach the Flagsmith API. Is the instance running?';
     }

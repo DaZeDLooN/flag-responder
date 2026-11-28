@@ -2,7 +2,7 @@
   "name": "flaglens",
   "displayName": "FlagLens for Flagsmith",
   "description": "See, audit and toggle your self-hosted Flagsmith flags without leaving VS Code. Community extension.",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "publisher": "lionelserrao",
   "license": "MIT",
   "repository": {
@@ -58,6 +58,12 @@
         "title": "Toggle flag",
         "category": "FlagLens",
         "icon": "$(debug-restart)"
+      },
+      {
+        "command": "flaglens.killSwitch",
+        "title": "Turn off unhealthy flag",
+        "category": "FlagLens",
+        "icon": "$(debug-stop)"
       },
       {
         "command": "flaglens.createFlag",
@@ -198,6 +204,10 @@
         {
           "command": "flaglens.publishCodeReferences",
           "when": "flaglens.connected"
+        },
+        {
+          "command": "flaglens.killSwitch",
+          "when": "false"
         }
       ]
     },

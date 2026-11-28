@@ -3,7 +3,7 @@ import { Environment, Feature, FlagsmithClient, normaliseApiUrl } from './api';
 import { publishCodeReferences } from './coderefs';
 import { registerEditorFeatures } from './editor';
 import { startLocalInstance } from './local';
-import { FlagStore, describe } from './store';
+import { FlagStore, Incident, describe, reasonText } from './store';
 import { UsageIndex } from './usage';
 import { AuditTree, FlagItem, FlagsTree, MissingKeyItem } from './views';
 
@@ -28,6 +28,11 @@ export function activate(context: vscode.ExtensionContext): void {
         : `FlagLens: ${store.client!.apiUrl}\nClick to switch environment${isProd ? '\nYou are looking at production.' : ''}`;
       status.backgroundColor = isProd ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
       status.command = 'flaglens.selectEnvironment';
+    } else if (store.reconnecting) {
+      status.text = '$(sync~spin) Flagsmith: reconnecting';
+      status.tooltip = `FlagLens is retrying the saved connection.${store.lastError ? `\nLast error: ${store.lastError}` : ''}\nClick to connect again now.`;
+      status.backgroundColor = undefined;
+      status.command = 'flaglens.connect';
     } else {
       status.text = '$(flag) Connect Flagsmith';
       status.tooltip = store.lastError ?? 'Connect FlagLens to a Flagsmith instance';
@@ -158,6 +163,72 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   };
 
+  /** Always confirms, whatever flaglens.confirmToggle says: this is an incident response. */
+  const killSwitch = async (arg: unknown) => {
+    const feature = resolveFeature(arg);
+    const env = resolveEnv(arg);
+    if (!feature || !env) {
+      return;
+    }
+    if (!store.stateFor(feature, env)?.enabled) {
+      void vscode.window.showInformationMessage(`"${feature.name}" is already off in ${env.name}.`);
+      return;
+    }
+    const why = store
+      .unhealthyEvents(feature)
+      .filter((e) => e.environment === env.id || e.environment === null)
+      .map(reasonText)
+      .filter(Boolean)[0];
+    const answer = await vscode.window.showWarningMessage(
+      `Turn off "${feature.name}" in ${env.name}?`,
+      {
+        modal: true,
+        detail:
+          (why ? `Feature Health reports: ${why}\n\n` : '') +
+          `Every ${env.name} user goes back to the code path that runs when the flag is off. No deploy needed.`,
+      },
+      `Turn off in ${env.name}`,
+    );
+    if (!answer) {
+      return;
+    }
+    try {
+      await store.toggle(feature, env);
+      void vscode.window.showInformationMessage(
+        `"${feature.name}" is off in ${env.name}. Feature Health will clear once the alert resolves.`,
+      );
+    } catch (err) {
+      void vscode.window.showErrorMessage(`FlagLens could not turn off ${feature.name}: ${describe(err)}`);
+    }
+  };
+
+  /** From a production alert straight to the line of code that checks the flag. */
+  const revealInCode = async (key: string) => {
+    const first = usage.usagesOf(key)[0];
+    if (!first) {
+      void vscode.window.showInformationMessage(`"${key}" is not referenced in this workspace.`);
+      return;
+    }
+    const editor = await vscode.window.showTextDocument(first.uri, { selection: first.range, preserveFocus: false });
+    editor.revealRange(first.range, vscode.TextEditorRevealType.InCenter);
+  };
+
+  const onIncident = async ({ feature, event, environment }: Incident) => {
+    const where = environment?.name ?? 'all environments';
+    const why = reasonText(event);
+    const live = !!environment && !!store.stateFor(feature, environment)?.enabled;
+    const actions = ['Show in code', ...(live ? [`Turn off in ${where}`] : [])];
+    const choice = await vscode.window.showWarningMessage(
+      `Flagsmith Feature Health: "${feature.name}" is unhealthy in ${where}${event.provider_name ? ` (${event.provider_name})` : ''}.${why ? ` ${why}` : ''}`,
+      ...actions,
+    );
+    if (choice === 'Show in code') {
+      await revealInCode(feature.name);
+    } else if (choice && environment) {
+      await killSwitch({ key: feature.name, environmentKey: environment.api_key });
+    }
+  };
+
   const createFlag = async (keyArg?: unknown) => {
     if (!store.connected) {
       return connect();
@@ -216,6 +287,8 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand('flaglens.toggle', toggle),
     vscode.commands.registerCommand('flaglens.createFlag', createFlag),
+    vscode.commands.registerCommand('flaglens.killSwitch', killSwitch),
+    store.onIncident((i) => void onIncident(i)),
     vscode.commands.registerCommand('flaglens.openInDashboard', (arg: unknown) => {
       const feature = resolveFeature(arg);
       const url = feature ? store.featureUrl(feature) : store.dashboardUrl;

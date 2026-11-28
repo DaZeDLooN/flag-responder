@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { closestKey } from './scanner';
-import { FlagStore } from './store';
+import { FlagStore, reasonText } from './store';
 import { UsageIndex, referencesIn } from './usage';
 import { formatValue } from './views';
 
@@ -67,6 +67,20 @@ export class FlagCodeLens implements vscode.CodeLensProvider {
           arguments: [{ key: ref.key }],
         }),
       );
+      for (const e of this.store.unhealthyEvents(feature)) {
+        const hurt = this.store.environmentById(e.environment);
+        if (!hurt || !this.store.stateFor(feature, hurt)?.enabled) {
+          continue;
+        }
+        const why = reasonText(e);
+        lenses.push(
+          new vscode.CodeLens(range, {
+            title: `$(flame) Unhealthy in ${hurt.name}${why ? `: ${why.length > 60 ? why.slice(0, 59) + '…' : why}` : ''} — turn off in ${hurt.name}`,
+            command: 'flaglens.killSwitch',
+            arguments: [{ key: ref.key, environmentKey: hurt.api_key }],
+          }),
+        );
+      }
     }
     return lenses;
   }
@@ -87,7 +101,7 @@ export class FlagHover implements vscode.HoverProvider {
       return undefined;
     }
     const md = new vscode.MarkdownString(undefined, true);
-    md.isTrusted = { enabledCommands: ['flaglens.toggle', 'flaglens.createFlag', 'flaglens.openInDashboard'] };
+    md.isTrusted = { enabledCommands: ['flaglens.toggle', 'flaglens.createFlag', 'flaglens.openInDashboard', 'flaglens.killSwitch'] };
     md.supportHtml = false;
     const feature = this.store.byName.get(ref.key);
     const instance = this.store.dashboardUrl ?? '';
@@ -109,10 +123,21 @@ export class FlagHover implements vscode.HoverProvider {
     }
     md.appendMarkdown(`\n\n`);
     for (const e of this.store.unhealthyEvents(feature)) {
-      const reason = e.reason?.text_blocks?.map((b) => b.title ? `${b.title}: ${b.text}` : b.text).join(' ') ?? '';
+      const reason = reasonText(e);
       md.appendMarkdown(
-        `$(pulse) **Unhealthy in ${this.store.environmentName(e.environment)}**${e.provider_name ? ` (reported by ${e.provider_name})` : ''}${reason ? `: ${reason}` : ''}\n\n`,
+        `$(flame) **Unhealthy in ${this.store.environmentName(e.environment)}**${e.provider_name ? ` (reported by ${e.provider_name})` : ''}${reason ? `: ${reason}` : ''}`,
       );
+      for (const u of e.reason?.url_blocks ?? []) {
+        if (/^https?:\/\//.test(u.url)) {
+          md.appendMarkdown(` · [${u.title ?? 'Alert'}](${u.url})`);
+        }
+      }
+      const hurt = this.store.environmentById(e.environment);
+      if (hurt && this.store.stateFor(feature, hurt)?.enabled) {
+        const args = encodeURIComponent(JSON.stringify([{ key: feature.name, environmentKey: hurt.api_key }]));
+        md.appendMarkdown(` · [$(debug-stop) Turn off in ${hurt.name}](command:flaglens.killSwitch?${args})`);
+      }
+      md.appendMarkdown('\n\n');
     }
     if (feature.description) {
       md.appendMarkdown(`${feature.description}\n\n`);
@@ -187,11 +212,18 @@ export class FlagDiagnostics implements vscode.Disposable {
         d.code = DIAG_UNKNOWN;
         diags.push(d);
       } else if (feature && this.store.isUnhealthy(feature)) {
-        const envs = this.store.unhealthyEvents(feature).map((e) => this.store.environmentName(e.environment));
+        const events = this.store.unhealthyEvents(feature);
+        const envs = [...new Set(events.map((e) => this.store.environmentName(e.environment)))];
+        const live = events.some((e) => {
+          const env = this.store.environmentById(e.environment);
+          return !!env && !!this.store.stateFor(feature, env)?.enabled;
+        });
+        const why = events.map(reasonText).filter(Boolean)[0];
         const d = new vscode.Diagnostic(
           ref.range,
-          `Flagsmith Feature Health reports "${ref.key}" as unhealthy${envs.length ? ` in ${[...new Set(envs)].join(', ')}` : ''}.`,
-          vscode.DiagnosticSeverity.Warning,
+          `Flagsmith Feature Health reports "${ref.key}" as unhealthy${envs.length ? ` in ${envs.join(', ')}` : ''}${why ? `: ${why}` : '.'}` +
+            (live ? ' The flag is still on there.' : ''),
+          live ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
         );
         d.source = 'FlagLens';
         d.code = 'flaglens.unhealthy-flag';
