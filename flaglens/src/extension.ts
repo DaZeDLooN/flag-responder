@@ -4,6 +4,9 @@ import { publishCodeReferences } from './coderefs';
 import { registerEditorFeatures } from './editor';
 import { startLocalInstance } from './local';
 import { FlagStore, Incident, describe, reasonText } from './store';
+import { readGitInfo, repoRelative } from './gitInfo';
+import { LiveDetail, describeLive, incidentSummary, isLive } from './incident';
+import { KillResult } from './api';
 import { UsageIndex } from './usage';
 import { AuditTree, FlagItem, FlagsTree, MissingKeyItem } from './views';
 
@@ -175,43 +178,130 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   };
 
-  /** Always confirms, whatever flaglens.confirmToggle says: this is an incident response. */
+  /** The latest unhealthy report for a flag in an environment (or project-wide). */
+  const alertFor = (feature: Feature, env: Environment) => {
+    const events = store.unhealthyEvents(feature);
+    return events.find((e) => e.environment === env.id) ?? events.find((e) => e.environment === null);
+  };
+
+  const killed = (r: KillResult) =>
+    [
+      ...(r.default ? ['the default'] : []),
+      ...(r.segments ? [`${r.segments} segment override${r.segments === 1 ? '' : 's'}`] : []),
+      ...(r.identities ? [`${r.identities} identity override${r.identities === 1 ? '' : 's'}`] : []),
+    ].join(', ');
+
+  /**
+   * Always confirms, whatever flaglens.confirmToggle says: this is an incident response.
+   * Flagsmith evaluates identity overrides, then segment overrides, then the default, so the
+   * kill switch looks at all three and by default turns all of them off.
+   */
   const killSwitch = async (arg: unknown) => {
     const feature = resolveFeature(arg);
     const env = resolveEnv(arg);
     if (!feature || !env) {
       return;
     }
-    if (!store.stateFor(feature, env)?.enabled) {
-      void vscode.window.showInformationMessage(`"${feature.name}" is already off in ${env.name}.`);
+    let live: LiveDetail;
+    try {
+      live = await store.fetchLiveDetail(feature, env);
+    } catch (err) {
+      void vscode.window.showErrorMessage(`FlagLens could not read "${feature.name}" in ${env.name}: ${describe(err)}`);
       return;
     }
-    const why = store
-      .unhealthyEvents(feature)
-      .filter((e) => e.environment === env.id || e.environment === null)
-      .map(reasonText)
-      .filter(Boolean)[0];
+    if (!isLive(live)) {
+      void vscode.window.showInformationMessage(`"${feature.name}" is already off for everyone in ${env.name}.`);
+      return;
+    }
+    const event = alertFor(feature, env);
+    const why = event ? reasonText(event) : '';
+    const timing = event ? store.changeTiming(feature, event) : undefined;
+    const hasOverrides = live.segments.length > 0 || live.identities > 0;
+    const everyone = `Turn off for everyone in ${env.name}`;
+    const defaultOnly = 'Default only';
     const answer = await vscode.window.showWarningMessage(
       `Turn off "${feature.name}" in ${env.name}?`,
       {
         modal: true,
         detail:
-          (why ? `Feature Health reports: ${why}\n\n` : '') +
-          `Every ${env.name} user goes back to the code path that runs when the flag is off. No deploy needed.`,
+          (why ? `Feature Health reports: ${why}\n` : '') +
+          (timing ? `The flag last changed in ${env.name} ${timing}.\n` : '') +
+          `\nStill on for ${describeLive(live)}.` +
+          (hasOverrides
+            ? live.default
+              ? ' Turning off only the default would leave those overrides on.'
+              : ' The default is already off; the overrides alone keep it on.'
+            : '') +
+          '\n\nNo deploy needed.',
       },
-      `Turn off in ${env.name}`,
+      ...(hasOverrides ? [everyone, ...(live.default ? [defaultOnly] : [])] : [`Turn off in ${env.name}`]),
     );
     if (!answer) {
       return;
     }
     try {
-      await store.toggle(feature, env);
-      void vscode.window.showInformationMessage(
-        `"${feature.name}" is off in ${env.name}. Feature Health will clear once the alert resolves.`,
+      let done: string;
+      if (answer === defaultOnly) {
+        await store.toggle(feature, env);
+        done = `The default for "${feature.name}" is off in ${env.name}. Its overrides are still on.`;
+      } else {
+        const result = await store.turnOffEverywhere(feature, env);
+        done = `"${feature.name}" is off for everyone in ${env.name} (${killed(result)}).`;
+      }
+      const choice = await vscode.window.showInformationMessage(
+        `${done} Feature Health clears once the alert resolves.`,
+        'Copy incident summary',
       );
+      if (choice) {
+        await copyIncidentSummary({ key: feature.name, environmentKey: env.api_key });
+      }
     } catch (err) {
       void vscode.window.showErrorMessage(`FlagLens could not turn off ${feature.name}: ${describe(err)}`);
     }
+  };
+
+  /** A Markdown incident brief for Slack, an incident channel or an issue, copied to the clipboard. */
+  const copyIncidentSummary = async (arg: unknown) => {
+    const feature = resolveFeature(arg);
+    const env = resolveEnv(arg);
+    if (!feature || !env) {
+      return;
+    }
+    const event = alertFor(feature, env);
+    const live = await store.fetchLiveDetail(feature, env).catch(() => store.liveDetail(feature, env));
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const git = folder ? await readGitInfo(folder) : undefined;
+    const github = git?.repositoryUrl && /^https:\/\/github\.com\//.test(git.repositoryUrl) ? git.repositoryUrl : undefined;
+    const references = usage
+      .usagesOf(feature.name)
+      .slice(0, 10)
+      .map((u) => {
+        const rel = git ? repoRelative(git.root, u.uri.fsPath) : undefined;
+        const line = u.range.start.line + 1;
+        return {
+          path: rel ?? vscode.workspace.asRelativePath(u.uri, false),
+          line,
+          url: github && rel ? `${github}/blob/${git!.revision}/${rel}#L${line}` : undefined,
+        };
+      });
+    const text = incidentSummary({
+      flag: feature.name,
+      environment: env.name,
+      provider: event?.provider_name,
+      reason: event ? reasonText(event) : undefined,
+      alertAt: event?.created_at,
+      alertLinks: (event?.reason?.url_blocks ?? [])
+        .filter((u) => /^https?:\/\//.test(u.url))
+        .map((u) => ({ title: u.title ?? 'Alert', url: u.url })),
+      live,
+      changeTiming: event ? store.changeTiming(feature, event) : undefined,
+      references,
+      dashboardUrl: store.featureUrl(feature, env),
+    });
+    await vscode.env.clipboard.writeText(text);
+    void vscode.window.showInformationMessage(
+      `Incident summary for "${feature.name}" copied. Paste it into your incident channel or issue.`,
+    );
   };
 
   /** From a production alert straight to the line of code that checks the flag. */
@@ -232,12 +322,15 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
     const pick = await vscode.window.showQuickPick(
-      incidents.map((i) => ({
-        label: `$(flame) ${i.feature.name}`,
-        description: `on in ${i.environment!.name}`,
-        detail: reasonText(i.event) || undefined,
-        incident: i,
-      })),
+      incidents.map((i) => {
+        const timing = store.changeTiming(i.feature, i.event);
+        return {
+          label: `$(flame) ${i.feature.name}`,
+          description: `on in ${i.environment!.name}`,
+          detail: [reasonText(i.event), timing ? `flag changed ${timing}` : ''].filter(Boolean).join(' · ') || undefined,
+          incident: i,
+        };
+      }),
       { title: 'Unhealthy flags that are still on', placeHolder: 'Pick one to review in code' },
     );
     if (!pick) {
@@ -245,26 +338,33 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     await revealInCode(pick.incident.feature.name);
     const env = pick.incident.environment!;
+    const target = { key: pick.incident.feature.name, environmentKey: env.api_key };
     const choice = await vscode.window.showWarningMessage(
       `"${pick.incident.feature.name}" is unhealthy and still on in ${env.name}.`,
       `Turn off in ${env.name}`,
+      'Copy incident summary',
     );
-    if (choice) {
-      await killSwitch({ key: pick.incident.feature.name, environmentKey: env.api_key });
+    if (choice === 'Copy incident summary') {
+      await copyIncidentSummary(target);
+    } else if (choice) {
+      await killSwitch(target);
     }
   };
 
   const onIncident = async ({ feature, event, environment }: Incident) => {
     const where = environment?.name ?? 'all environments';
     const why = reasonText(event);
-    const live = !!environment && !!store.stateFor(feature, environment)?.enabled;
-    const actions = ['Show in code', ...(live ? [`Turn off in ${where}`] : [])];
+    const live = !!environment && store.isLiveIn(feature, environment);
+    const timing = store.changeTiming(feature, event);
+    const actions = ['Show in code', ...(live ? [`Turn off in ${where}`] : []), ...(environment ? ['Copy summary'] : [])];
     const choice = await vscode.window.showWarningMessage(
-      `Flagsmith Feature Health: "${feature.name}" is unhealthy in ${where}${event.provider_name ? ` (${event.provider_name})` : ''}.${why ? ` ${why}` : ''}`,
+      `Flagsmith Feature Health: "${feature.name}" is unhealthy in ${where}${event.provider_name ? ` (${event.provider_name})` : ''}.${why ? ` ${why}` : ''}${timing ? ` The flag changed ${timing}.` : ''}`,
       ...actions,
     );
     if (choice === 'Show in code') {
       await revealInCode(feature.name);
+    } else if (choice === 'Copy summary' && environment) {
+      await copyIncidentSummary({ key: feature.name, environmentKey: environment.api_key });
     } else if (choice && environment) {
       await killSwitch({ key: feature.name, environmentKey: environment.api_key });
     }
@@ -330,6 +430,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('flaglens.createFlag', createFlag),
     vscode.commands.registerCommand('flaglens.killSwitch', killSwitch),
     vscode.commands.registerCommand('flaglens.showIncidents', showIncidents),
+    vscode.commands.registerCommand('flaglens.copyIncidentSummary', copyIncidentSummary),
     store.onIncident((i) => void onIncident(i)),
     vscode.commands.registerCommand('flaglens.openInDashboard', (arg: unknown) => {
       const feature = resolveFeature(arg);

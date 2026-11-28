@@ -4,10 +4,14 @@ name: CI
 on:
   push:
   pull_request:
+  release:
+    types: [published]
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: flaglens
@@ -32,3 +36,11 @@ jobs:
         with:
           name: flaglens-vsix
           path: flaglens/flaglens.vsix
+      - name: Attach the extension to the GitHub release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cp flaglens.vsix "flaglens-${TAG}.vsix"
+          gh release upload "$TAG" "flaglens-${TAG}.vsix" --clobber

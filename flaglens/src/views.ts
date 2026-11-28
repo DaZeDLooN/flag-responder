@@ -44,6 +44,11 @@ export class FlagItem extends vscode.TreeItem {
     const unhealthy = store.isUnhealthy(feature);
     const value = formatValue(state?.feature_state_value);
     const parts = [on ? 'on' : 'off'];
+    const overrides = store.activeEnvironment ? store.overridesFor(feature, store.activeEnvironment) : undefined;
+    const overrideTotal = (overrides?.segments ?? 0) + (overrides?.identities ?? 0);
+    if (overrideTotal) {
+      parts.push(`+${overrideTotal} override${overrideTotal === 1 ? '' : 's'}`);
+    }
     if (value) {
       parts.push(`"${value}"`);
     }

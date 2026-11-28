@@ -62,6 +62,37 @@ export interface CodeReferenceScan {
   code_references: { feature_name: string; file_path: string; line_number: number }[];
 }
 
+/** A segment override's link between a flag, a segment and an environment. */
+export interface FeatureSegment {
+  id: number;
+  segment: number;
+  segment_name?: string;
+  priority?: number;
+}
+
+export interface OverrideCounts {
+  segments: number;
+  identities: number;
+}
+
+/** What the kill switch turned off. */
+export interface KillResult {
+  default: boolean;
+  segments: number;
+  identities: number;
+}
+
+/** Flagsmith returns related objects either as an id or as an object with an id. */
+export function idOf(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return value;
+  }
+  if (value && typeof value === 'object' && typeof (value as { id?: unknown }).id === 'number') {
+    return (value as { id: number }).id;
+  }
+  return undefined;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -167,6 +198,76 @@ export class FlagsmithClient {
       `/environments/${environmentKey}/featurestates/?page_size=999`,
     );
     return all.filter((s) => !s.identity && !s.feature_segment);
+  }
+
+  /** Segment and identity override counts for every flag in one environment, in one request. */
+  async listOverrideCounts(projectId: number, environmentId: number): Promise<Map<number, OverrideCounts>> {
+    const list = await this.list<{ id: number; num_segment_overrides?: number | null; num_identity_overrides?: number | null }>(
+      `/projects/${projectId}/features/?environment=${environmentId}&page_size=999`,
+    );
+    return new Map(
+      list.map((f) => [f.id, { segments: f.num_segment_overrides ?? 0, identities: f.num_identity_overrides ?? 0 }]),
+    );
+  }
+
+  /** One flag's environment default plus every segment and identity override in an environment. */
+  listAllStates(environmentId: number, featureId: number): Promise<FeatureState[]> {
+    return this.list<FeatureState>(`/features/featurestates/?environment=${environmentId}&feature=${featureId}`);
+  }
+
+  listFeatureSegments(environmentId: number, featureId: number): Promise<FeatureSegment[]> {
+    return this.list<FeatureSegment>(`/features/feature-segments/?environment=${environmentId}&feature=${featureId}`);
+  }
+
+  /**
+   * Turns a flag off for everyone in one environment: the default, every segment override and
+   * every identity override, because Flagsmith evaluates identity overrides first, then segment
+   * overrides, then the default. Turning off only the default leaves overridden users on the
+   * broken path. Request shapes verified against Flagsmith 2.295.2, with and without v2 versioning.
+   */
+  async turnOffEverywhere(env: Environment, featureId: number): Promise<KillResult> {
+    const on = (await this.listAllStates(env.id, featureId)).filter((s) => s.enabled);
+    const identities = on.filter((s) => idOf(s.identity) !== undefined);
+    const segments = on.filter((s) => idOf(s.identity) === undefined && idOf(s.feature_segment) !== undefined);
+    const fallback = on.find((s) => idOf(s.identity) === undefined && idOf(s.feature_segment) === undefined);
+
+    if (env.use_v2_feature_versioning) {
+      // Versioned environments change the default and segment overrides through one new version.
+      if (fallback || segments.length) {
+        const links = segments.length ? await this.listFeatureSegments(env.id, featureId) : [];
+        const segmentOf = new Map(links.map((l) => [l.id, l.segment]));
+        await this.request('POST', `/environments/${env.id}/features/${featureId}/versions/`, {
+          publish_immediately: true,
+          feature_states_to_update: [
+            ...(fallback ? [{ feature_segment: null, enabled: false, feature_state_value: fallback.feature_state_value }] : []),
+            ...segments.map((s) => ({
+              feature_segment: { segment: segmentOf.get(idOf(s.feature_segment)!) },
+              enabled: false,
+              feature_state_value: s.feature_state_value,
+            })),
+          ],
+        });
+      }
+    } else {
+      if (fallback) {
+        await this.request('PATCH', `/environments/${env.api_key}/featurestates/${fallback.id}/`, { enabled: false });
+      }
+      for (const s of segments) {
+        await this.request('PUT', `/features/featurestates/${s.id}/`, {
+          enabled: false,
+          feature: featureId,
+          environment: env.id,
+          feature_segment: idOf(s.feature_segment),
+          feature_state_value: s.feature_state_value,
+        });
+      }
+    }
+    for (const s of identities) {
+      await this.request('PATCH', `/environments/${env.api_key}/identities/${idOf(s.identity)}/featurestates/${s.id}/`, {
+        enabled: false,
+      });
+    }
+    return { default: !!fallback, segments: segments.length, identities: identities.length };
   }
 
   async setEnabled(env: Environment, state: FeatureState, enabled: boolean): Promise<void> {

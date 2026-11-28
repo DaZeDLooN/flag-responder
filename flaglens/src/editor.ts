@@ -4,6 +4,21 @@ import { FlagStore, reasonText } from './store';
 import { UsageIndex, referencesIn } from './usage';
 import { formatValue } from './views';
 import { codeSpan, escapeMarkdown as esc, safeHttpUrl } from './markdown';
+import { OverrideCounts } from './api';
+import { describeLive, isLive } from './incident';
+
+/** " (+1 segment override)" for the hover table, or nothing. */
+function overrideNote(c: OverrideCounts | undefined): string {
+  if (!c || (!c.segments && !c.identities)) {
+    return '';
+  }
+  const parts = [
+    ...(c.segments ? [`${c.segments} segment`] : []),
+    ...(c.identities ? [`${c.identities} identity`] : []),
+  ];
+  const total = c.segments + c.identities;
+  return ` (+${parts.join(', ')} override${total === 1 ? '' : 's'})`;
+}
 
 const SELECTOR: vscode.DocumentSelector = [{ scheme: 'file' }, { scheme: 'untitled' }];
 
@@ -70,7 +85,7 @@ export class FlagCodeLens implements vscode.CodeLensProvider {
       );
       for (const e of this.store.unhealthyEvents(feature)) {
         const hurt = this.store.environmentById(e.environment);
-        if (!hurt || !this.store.stateFor(feature, hurt)?.enabled) {
+        if (!hurt || !this.store.isLiveIn(feature, hurt)) {
           continue;
         }
         const why = reasonText(e);
@@ -102,7 +117,15 @@ export class FlagHover implements vscode.HoverProvider {
       return undefined;
     }
     const md = new vscode.MarkdownString(undefined, true);
-    md.isTrusted = { enabledCommands: ['flaglens.toggle', 'flaglens.createFlag', 'flaglens.openInDashboard', 'flaglens.killSwitch'] };
+    md.isTrusted = {
+      enabledCommands: [
+        'flaglens.toggle',
+        'flaglens.createFlag',
+        'flaglens.openInDashboard',
+        'flaglens.killSwitch',
+        'flaglens.copyIncidentSummary',
+      ],
+    };
     md.supportHtml = false;
     const feature = this.store.byName.get(ref.key);
     const instance = this.store.dashboardUrl ?? '';
@@ -135,9 +158,20 @@ export class FlagHover implements vscode.HoverProvider {
         }
       }
       const hurt = this.store.environmentById(e.environment);
-      if (hurt && this.store.stateFor(feature, hurt)?.enabled) {
+      const timing = this.store.changeTiming(feature, e);
+      if (timing) {
+        md.appendMarkdown(` · $(history) flag changed ${esc(timing)}`);
+      }
+      if (hurt) {
+        const detail = this.store.liveDetail(feature, hurt);
+        if (detail && isLive(detail) && (detail.segments.length || detail.identities)) {
+          md.appendMarkdown(` · still on for ${esc(describeLive(detail))}`);
+        }
         const args = encodeURIComponent(JSON.stringify([{ key: feature.name, environmentKey: hurt.api_key }]));
-        md.appendMarkdown(` · [$(debug-stop) Turn off in ${esc(hurt.name)}](command:flaglens.killSwitch?${args})`);
+        if (this.store.isLiveIn(feature, hurt)) {
+          md.appendMarkdown(` · [$(debug-stop) Turn off in ${esc(hurt.name)}](command:flaglens.killSwitch?${args})`);
+        }
+        md.appendMarkdown(` · [$(copy) Copy incident summary](command:flaglens.copyIncidentSummary?${args})`);
       }
       md.appendMarkdown('\n\n');
     }
@@ -150,7 +184,7 @@ export class FlagHover implements vscode.HoverProvider {
       const args = encodeURIComponent(JSON.stringify([{ key: feature.name, environmentKey: env.api_key }]));
       const active = env.api_key === this.store.activeEnvironment?.api_key ? ' ←' : '';
       md.appendMarkdown(
-        `| ${esc(env.name)}${active} | ${s?.enabled ? '$(pass-filled) on' : '$(circle-large-outline) off'} | ${formatValue(s?.feature_state_value) ? codeSpan(formatValue(s?.feature_state_value), true) : '—'} | [toggle](command:flaglens.toggle?${args}) |\n`,
+        `| ${esc(env.name)}${active} | ${s?.enabled ? '$(pass-filled) on' : '$(circle-large-outline) off'}${overrideNote(this.store.overridesFor(feature, env))} | ${formatValue(s?.feature_state_value) ? codeSpan(formatValue(s?.feature_state_value), true) : '—'} | [toggle](command:flaglens.toggle?${args}) |\n`,
       );
     }
     const tags = this.store.tagsFor(feature).map((t) => codeSpan(t.label));
@@ -219,7 +253,7 @@ export class FlagDiagnostics implements vscode.Disposable {
         const envs = [...new Set(events.map((e) => this.store.environmentName(e.environment)))];
         const live = events.some((e) => {
           const env = this.store.environmentById(e.environment);
-          return !!env && !!this.store.stateFor(feature, env)?.enabled;
+          return !!env && this.store.isLiveIn(feature, env);
         });
         const why = events.map(reasonText).filter(Boolean)[0];
         const d = new vscode.Diagnostic(

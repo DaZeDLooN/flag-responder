@@ -6,10 +6,14 @@ import {
   FeatureHealthEvent,
   FeatureState,
   FlagsmithClient,
+  KillResult,
+  OverrideCounts,
   Project,
   Tag,
   dashboardBase,
 } from './api';
+import { LiveDetail, isLive, liveDetailFrom } from './incident';
+import { changeVsAlert } from './timing';
 
 export interface SavedConnection {
   apiUrl: string;
@@ -33,6 +37,10 @@ export class FlagStore implements vscode.Disposable {
   states = new Map<string, Map<number, FeatureState>>();
   /** feature id -> latest health events (one per environment, or project-wide) */
   health = new Map<number, FeatureHealthEvent[]>();
+  /** environment api_key -> feature id -> how many segment and identity overrides exist */
+  overrideCounts = new Map<string, Map<number, OverrideCounts>>();
+  /** "envKey:featureId" -> who still gets an unhealthy flag (fetched only for open alerts) */
+  liveDetails = new Map<string, LiveDetail>();
   lastRefreshed?: Date;
   lastError?: string;
 
@@ -177,6 +185,8 @@ export class FlagStore implements vscode.Disposable {
     this.byName.clear();
     this.tags.clear();
     this.states.clear();
+    this.overrideCounts.clear();
+    this.liveDetails.clear();
     this.fire();
   }
 
@@ -206,6 +216,9 @@ export class FlagStore implements vscode.Disposable {
           return [e.api_key, new Map(list.map((s) => [s.feature, s]))] as const;
         }),
       );
+      const countEntries = await Promise.all(
+        envs.map(async (e) => [e.api_key, await client.listOverrideCounts(project.id, e.id).catch(() => new Map())] as const),
+      );
       this.features = features.filter((f) => !f.is_archived).sort((a, b) => a.name.localeCompare(b.name));
       this.byName = new Map(this.features.map((f) => [f.name, f]));
       this.tags = new Map(tags.map((t) => [t.id, t]));
@@ -214,6 +227,7 @@ export class FlagStore implements vscode.Disposable {
         this.activeEnvironment = envs.find((e) => e.api_key === this.activeEnvironment!.api_key) ?? envs[0];
       }
       this.states = new Map(stateEntries);
+      this.overrideCounts = new Map(countEntries);
       const latest = new Map<string, FeatureHealthEvent>();
       for (const e of events) {
         const k = `${e.feature}:${e.environment ?? '*'}`;
@@ -226,6 +240,7 @@ export class FlagStore implements vscode.Disposable {
       for (const e of latest.values()) {
         this.health.set(e.feature, [...(this.health.get(e.feature) ?? []), e]);
       }
+      this.liveDetails = await this.loadLiveDetails(client, [...latest.values()]);
       this.detectIncidents([...latest.values()]);
       this.lastRefreshed = new Date();
       this.lastError = undefined;
@@ -257,6 +272,72 @@ export class FlagStore implements vscode.Disposable {
     return this.unhealthyEvents(feature).length > 0 || this.tagsFor(feature).some((t) => t.type === 'UNHEALTHY');
   }
 
+  /**
+   * For flags with an open alert, find exactly who still gets them: the default plus every
+   * segment and identity override that is on. Two small requests per alert, none otherwise.
+   */
+  private async loadLiveDetails(client: FlagsmithClient, latest: FeatureHealthEvent[]): Promise<Map<string, LiveDetail>> {
+    const out = new Map<string, LiveDetail>();
+    await Promise.all(
+      latest
+        .filter((e) => e.type === 'UNHEALTHY' && e.environment !== null)
+        .map(async (e) => {
+          const env = this.environments.find((x) => x.id === e.environment);
+          if (!env) {
+            return;
+          }
+          try {
+            out.set(`${env.api_key}:${e.feature}`, await this.readLiveDetail(client, env, e.feature));
+          } catch (err) {
+            this.log.appendLine(`[${new Date().toISOString()}] Could not load overrides for an alert: ${describe(err)}`);
+          }
+        }),
+    );
+    return out;
+  }
+
+  private async readLiveDetail(client: FlagsmithClient, env: Environment, featureId: number): Promise<LiveDetail> {
+    const [states, links] = await Promise.all([
+      client.listAllStates(env.id, featureId),
+      client.listFeatureSegments(env.id, featureId),
+    ]);
+    return liveDetailFrom(states, links);
+  }
+
+  /** Asks Flagsmith now who gets the flag in this environment (default and every override). */
+  fetchLiveDetail(feature: Feature, env: Environment): Promise<LiveDetail> {
+    if (!this.client) {
+      return Promise.reject(new Error('Not connected'));
+    }
+    return this.readLiveDetail(this.client, env, feature.id);
+  }
+
+  overridesFor(feature: Feature, env: Environment): OverrideCounts | undefined {
+    return this.overrideCounts.get(env.api_key)?.get(feature.id);
+  }
+
+  /** Who still gets the flag in this environment, when FlagLens has looked (open alerts only). */
+  liveDetail(feature: Feature, env: Environment): LiveDetail | undefined {
+    return this.liveDetails.get(`${env.api_key}:${feature.id}`);
+  }
+
+  /** On for anyone in this environment: the default, or any override that is on. */
+  isLiveIn(feature: Feature, env: Environment): boolean {
+    const detail = this.liveDetail(feature, env);
+    return detail ? isLive(detail) : !!this.stateFor(feature, env)?.enabled;
+  }
+
+  /** When the flag's default in this environment last changed. */
+  changedAt(feature: Feature, env: Environment): string | undefined {
+    return this.stateFor(feature, env)?.updated_at;
+  }
+
+  /** "4 minutes before the alert", when the flag changed close enough to an alert to matter. */
+  changeTiming(feature: Feature, event: FeatureHealthEvent): string | undefined {
+    const env = this.environmentById(event.environment);
+    return env ? changeVsAlert(this.changedAt(feature, env), event.created_at) : undefined;
+  }
+
   private detectIncidents(latest: FeatureHealthEvent[]): void {
     const recent = Date.now() - 10 * 60 * 1000;
     for (const e of latest) {
@@ -279,7 +360,7 @@ export class FlagStore implements vscode.Disposable {
     for (const feature of this.features) {
       for (const event of this.unhealthyEvents(feature)) {
         const environment = this.environmentById(event.environment);
-        if (environment && this.stateFor(feature, environment)?.enabled) {
+        if (environment && this.isLiveIn(feature, environment)) {
           out.push({ feature, event, environment });
         }
       }
@@ -309,6 +390,16 @@ export class FlagStore implements vscode.Disposable {
     return next;
   }
 
+  /** The kill switch: off for the default and every segment and identity override. */
+  async turnOffEverywhere(feature: Feature, env: Environment): Promise<KillResult> {
+    if (!this.client) {
+      throw new Error('Not connected');
+    }
+    const result = await this.client.turnOffEverywhere(env, feature.id);
+    await this.refresh();
+    return result;
+  }
+
   async createFeature(name: string): Promise<Feature> {
     if (!this.client || !this.project) {
       throw new Error('Not connected');
@@ -328,9 +419,25 @@ export class FlagStore implements vscode.Disposable {
   startPolling(): void {
     this.stopPolling();
     const seconds = vscode.workspace.getConfiguration('flaglens').get<number>('pollSeconds', 15);
-    if (seconds > 0) {
-      this.timer = setInterval(() => void this.refresh(), Math.max(5, seconds) * 1000);
+    if (seconds <= 0) {
+      return;
     }
+    const interval = Math.max(5, seconds) * 1000;
+    let ticks = 0;
+    this.timer = setInterval(() => {
+      ticks++;
+      // While VS Code is in the background, refresh four times less often to spare the instance.
+      if (!vscode.window.state.focused && ticks % 4 !== 0) {
+        return;
+      }
+      void this.refresh();
+    }, interval);
+    // Coming back to VS Code: catch up at once if the data is older than one interval.
+    this.focusSub = vscode.window.onDidChangeWindowState((state) => {
+      if (state.focused && this.connected && (!this.lastRefreshed || Date.now() - this.lastRefreshed.getTime() > interval)) {
+        void this.refresh();
+      }
+    });
   }
 
   stopPolling(): void {
@@ -338,7 +445,11 @@ export class FlagStore implements vscode.Disposable {
       clearInterval(this.timer);
       this.timer = undefined;
     }
+    this.focusSub?.dispose();
+    this.focusSub = undefined;
   }
+
+  private focusSub?: vscode.Disposable;
 
   private async persist(): Promise<void> {
     if (!this.client || !this.project || !this.activeEnvironment) {

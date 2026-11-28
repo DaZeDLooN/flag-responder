@@ -74,4 +74,42 @@ for (const flag of FLAGS) {
     }
   }
 }
+// Staff dog-food the new checkout in Production through a segment override, as teams often do.
+// The kill switch has to turn this off too: Flagsmith evaluates segment overrides before the default.
+const SEGMENT = 'internal_staff';
+let segment = (await list(`/projects/${project.id}/segments/`)).find((s) => s.name === SEGMENT);
+if (!segment) {
+  segment = await api('POST', `/projects/${project.id}/segments/`, {
+    name: SEGMENT,
+    project: project.id,
+    rules: [{ type: 'ALL', rules: [{ type: 'ANY', conditions: [{ property: 'email', operator: 'CONTAINS', value: '@example.com' }] }] }],
+  });
+  console.log(`created segment ${SEGMENT}`);
+}
+const production = envs.find((e) => /prod/i.test(e.name));
+const checkout = (await list(`/projects/${project.id}/features/?page_size=999`)).find((f) => f.name === 'new_checkout');
+if (production && checkout) {
+  const links = await list(`/features/feature-segments/?environment=${production.id}&feature=${checkout.id}`);
+  const ours = links.find((l) => l.segment === segment.id);
+  if (!ours) {
+    await api('POST', `/environments/${production.api_key}/features/${checkout.id}/create-segment-override/`, {
+      enabled: true,
+      feature_state_value: { type: 'unicode', string_value: null },
+      feature_segment: { segment: segment.id },
+    });
+    console.log(`new_checkout is on for ${SEGMENT} in ${production.name}`);
+  } else {
+    // Re-seeding restores the demo: staff see the new checkout again.
+    const states = await list(`/features/featurestates/?environment=${production.id}&feature=${checkout.id}`);
+    for (const s of states.filter((x) => x.feature_segment === ours.id && !x.enabled)) {
+      await api('PUT', `/features/featurestates/${s.id}/`, {
+        enabled: true,
+        feature: checkout.id,
+        environment: production.id,
+        feature_segment: s.feature_segment,
+        feature_state_value: s.feature_state_value,
+      });
+    }
+  }
+}
 console.log('Done. Open the demo-app folder in VS Code with FlagLens.');

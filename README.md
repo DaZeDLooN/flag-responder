@@ -1,6 +1,6 @@
 # FlagLens: self-hosted Flagsmith, inside your editor
 
-**FlagLens is a VS Code extension and CLI that connects your code to your own Flagsmith instance.** It shows every flag's live state above the line that checks it, catches flag keys that do not exist before they ship, and turns a Feature Health alert from production into a red line on the exact `if` statement, with a confirmed one-click rollback.
+**FlagLens is a VS Code extension and CLI that connects your code to your own Flagsmith instance.** It shows every flag's live state above the line that checks it, catches flag keys that do not exist before they ship, and turns a Feature Health alert from production into a red line on the exact `if` statement. From there, one confirmed click turns the flag off for everyone, segment and identity overrides included, and a second click copies an incident summary for your team.
 
 Built for Toggle Wars, Track 3: Build on Open Source Flagsmith. Everything here runs against a self-hosted, open-source Flagsmith started with one Docker Compose command.
 
@@ -29,11 +29,15 @@ A code lens above every flag check shows its state in the current environment wi
 Keys that do not exist in Flagsmith are underlined with a "did you mean" quick fix, or created in Flagsmith from the editor. Stale flags are faded with a hint to remove them.
 
 ### Alert-to-line kill switch
-When a Feature Health provider reports a flag unhealthy, FlagLens notifies you, opens the exact check, turns the status bar red and offers a confirmed "Turn off in Production". No dashboard hunt, no deploy.
+When a Feature Health provider reports a flag unhealthy, FlagLens notifies you, opens the exact check and turns the status bar red. It also says when the flag last changed relative to the alert ("changed 4 minutes before the alert"), the first question in any flag incident.
 
-![Kill switch confirmation quoting the Feature Health alert](docs/images/kill-switch.png)
+The kill switch checks who still gets the flag, not just the environment default. Flagsmith evaluates identity overrides first, then segment overrides, then the default, so turning off only the default can leave a segment on the broken path. FlagLens lists the overrides that are on and turns off all of them in one confirmed step, on normal and versioned environments. No dashboard hunt, no deploy.
 
-![Feature Health notification with Show in code and Turn off in Production](docs/images/incident-notification.png)
+![Kill switch: still on for segment internal_staff although the default is off](docs/images/kill-switch.png)
+
+**Copy incident summary** puts a Markdown brief on the clipboard for Slack or an issue: the alert and its links, who still gets the flag, when it last changed, and permalinks to every line that reads it.
+
+![Feature Health notification with Show in code, Turn off in Production and Copy summary](docs/images/incident-notification.png)
 
 ### Production guard
 Any toggle in an environment named like "prod" needs confirmation, and the status bar turns amber while you are looking at production.
@@ -59,6 +63,9 @@ Publish where each flag is used to Flagsmith's Code References from a local chec
 | Missing-flag quick fix | Admin API: create feature |
 | Stale and unhealthy markers | `STALE` and `UNHEALTHY` system tags |
 | Kill switch and incident alerts | Feature Health events and the webhook provider |
+| Kill switch that covers every override | Segment overrides (feature segments) and identity overrides, through both the classic and the v2 versioning APIs |
+| Override counts in hovers and the sidebar | Per-environment feature listing (`num_segment_overrides`, `num_identity_overrides`) |
+| "Changed 4 minutes before the alert" | Feature state `updated_at` compared with the Feature Health event time |
 | Publishing references | Code References API |
 | One-command local instance | Open-source Flagsmith Docker image |
 
@@ -101,8 +108,9 @@ Prefer not to build? Download the `.vsix` from the [latest release](https://gith
 | Put the cursor on `new_chekout`, open the lightbulb | "Change to new_checkout" and "Create in Flagsmith" |
 | Click "toggle" on `new_checkout` | It flips in Flagsmith within a second; the dashboard agrees |
 | Click the status bar, choose Production, toggle | Amber status bar and a confirmation dialog |
-| Turn `new_checkout` on in Production, then run `node simulate-incident.mjs unhealthy` in `demo-app` | Within 15 seconds: notification, red status bar, red line and a 🔥 "turn off in Production" lens |
-| Click the 🔥 lens and confirm | The flag goes off in Production; run `node simulate-incident.mjs healthy` to clear the alert |
+| Run `node simulate-incident.mjs unhealthy` in `demo-app` | Within 15 seconds: notification, red status bar, red line and a 🔥 "turn off in Production" lens. `new_checkout` is off by default in Production but on for the `internal_staff` segment, and FlagLens counts that as live |
+| Click the 🔥 lens | The dialog quotes the alert, says when the flag last changed, and shows "Still on for segment internal_staff" |
+| Confirm "Turn off for everyone in Production", then "Copy incident summary" | The default and the segment override are off; a Markdown incident brief is on your clipboard. Run `node simulate-incident.mjs healthy` to clear the alert and `node seed.mjs` to restore the demo |
 | Click the cloud icon in the Code audit view | Code references published; open the flag in Flagsmith to see them |
 
 `simulate-incident.mjs` plays the role of a monitoring tool. In production, Grafana, Alertmanager, Datadog or any system that can call a webhook sends the same request to the Feature Health webhook.
@@ -131,7 +139,7 @@ flowchart LR
 ```
 
 - The scanner recognises the call shapes of the JavaScript, React, Node, Python, Go, Java, .NET, Ruby and PHP SDKs (`isFeatureEnabled`, `hasFeature`, `getFeatureValue`, `is_feature_enabled`, `useFlags([...])` and more). Teams with wrappers add their own patterns with `flaglens.extraPatterns`.
-- FlagLens polls the Admin API every 15 seconds (configurable) and retries with backoff when the instance is slow or still starting.
+- FlagLens polls the Admin API every 15 seconds (configurable), four times less often while VS Code is in the background, and catches up as soon as you return. It retries with backoff when the instance is slow or still starting. Override details are fetched only for flags with an open alert.
 - Toggles use the versioned-environments API automatically when an environment has feature versioning enabled.
 
 ## Repository layout
@@ -154,7 +162,8 @@ docs/            screenshots and CI examples
 
 ## Limitations
 
-- FlagLens shows each environment's default state; segment and identity overrides are not displayed yet.
+- Hovers and the sidebar show how many segment and identity overrides a flag has; the kill switch names and turns off the ones that are on. The segments' rules themselves are not shown.
+- "Changed before the alert" uses the time the environment default last changed. It does not say who changed it.
 - Flagsmith's Code References API currently accepts only `github` as the provider, so permalinks to other hosts may not resolve, although references still appear in Flagsmith.
 - The CLI needs network access to the Flagsmith instance, so a CI job checking a laptop-only instance will not reach it.
 
