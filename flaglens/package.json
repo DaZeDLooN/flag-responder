@@ -244,7 +244,7 @@
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "dev": "npm run compile && code --extensionDevelopmentPath=. ../demo-app",
+    "dev": "npm run compile && node scripts/dev.js",
     "test": "npm run compile && node --test \"out/test/**/*.test.js\"",
     "package": "vsce package --no-dependencies"
   },
