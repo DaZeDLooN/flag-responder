@@ -142,7 +142,7 @@ export class FlagHover implements vscode.HoverProvider {
     if (feature.description) {
       md.appendMarkdown(`${feature.description}\n\n`);
     }
-    md.appendMarkdown('| Environment | State | Value | |\n|---|---|---|---|\n');
+    md.appendMarkdown('| Environment | State | Value | Action |\n|---|---|---|---|\n');
     for (const env of this.store.environments) {
       const s = this.store.stateFor(feature, env);
       const args = encodeURIComponent(JSON.stringify([{ key: feature.name, environmentKey: env.api_key }]));
