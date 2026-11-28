@@ -275,7 +275,7 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "dev": "npm run compile && node scripts/dev.js",
-    "test": "npm run compile && node --test \"out/test/**/*.test.js\"",
+    "test": "npm run compile && node scripts/run-tests.js",
     "package": "vsce package --no-dependencies",
     "check": "node out/cli.js check --dir .."
   },
