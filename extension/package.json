@@ -2,7 +2,7 @@
   "name": "flag-responder",
   "displayName": "Flag Responder for Flagsmith",
   "description": "Handle Flagsmith incidents in VS Code: alerts on the line that reads the flag, a kill switch that covers every override, and a restore once the alert clears. Built for self-hosted Flagsmith.",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "publisher": "lionelserrao",
   "license": "MIT",
   "repository": {

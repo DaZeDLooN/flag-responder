@@ -45,11 +45,11 @@ Hosted platforms such as LaunchDarkly can also roll a flag back automatically wh
 ### Alert-to-line kill switch
 When a Feature Health provider reports a flag unhealthy, Flag Responder notifies you, opens the exact check and turns the status bar red. The kill switch then checks who still gets the flag, not just the environment default, and turns off every part that is on in one confirmed step. No dashboard hunt, no deploy.
 
-![Kill switch: still on for segment internal_staff although the default is off](docs/images/kill-switch.png)
+![Kill switch: still on for segment internal_staff and an A/B test although the default is off; the test will be paused](docs/images/kill-switch.png)
 
 **Copy incident summary** puts a Markdown brief on the clipboard for Slack or an issue: the alert and its links, who still gets the flag, when it last changed, and permalinks to every line that reads it.
 
-![Feature Health notification with Show in code, Turn off in Production and Copy summary](docs/images/incident-notification.png)
+![The alert on the line: red underline, red status bar and the Feature Health notification](docs/images/incident-notification.png)
 
 ### Who still gets the flag? Ask Flagsmith
 **Check a user** (in the flag's hover, its right-click menu, or after the kill switch) takes a user id and traits such as `priya@example.com plan=pro` and asks Flagsmith's own evaluation which value that user gets in each environment, and why: `Production: ON, because of segment internal_staff`. It uses a transient identity, so nothing is stored. It is the quickest way to prove that a fix reached the users you care about, and to understand why one customer sees something the others don't.
@@ -58,7 +58,9 @@ When a Feature Health provider reports a flag unhealthy, Flag Responder notifies
 With Flagsmith Experimentation, the code lens above a flag check shows its A/B test and the leader so far, for example `A/B test "One-page checkout" running · one_page +48%, 93% chance to win`, and the hover lists every variant with its users, conversion, lift, 95% interval and chance to win. During an incident the kill switch pauses the test, so a broken variant's bad period doesn't skew the result, and the restore resumes it.
 
 ### Restore after the incident
-The kill switch remembers exactly what it turned off. When Feature Health reports the flag healthy again, a notification offers to turn those back on: the same default, the same segment overrides, the same identity overrides. A code lens and the hover offer the same while it waits. Anything already back on stays as it is, and so does everything the kill switch did not touch. Versioned environments work too, because overrides are matched by segment and identity rather than by feature-state id.
+The kill switch remembers exactly what it turned off. When Feature Health reports the flag healthy again, a notification offers to turn those back on: the same default, the same segment overrides, the same identity overrides. A code lens and the hover offer the same while it waits.
+
+![Restore: turns back on exactly the segment override and the A/B test the kill switch turned off](docs/images/restore.png) Anything already back on stays as it is, and so does everything the kill switch did not touch. Versioned environments work too, because overrides are matched by segment and identity rather than by feature-state id.
 
 ### Alert rules for any flag
 Feature Health only helps if your monitoring knows which flag an alert is about. **Create a Prometheus alert rule** (in the flag's hover, its right-click menu in the sidebar, or the Command Palette) sets up the project's Alertmanager-compatible Feature Health provider if it is missing, then copies a ready rule and receiver: the `flagsmith_feature` and `flagsmith_environment` labels, the exact environment name, the webhook URL and `send_resolved: true`, so the flag goes healthy again when the alert clears. You only write the query.
@@ -66,7 +68,7 @@ Feature Health only helps if your monitoring knows which flag an alert is about.
 ### Flag state where you read it
 A code lens above every flag check shows its state in the current environment with a one-click toggle and a ✓/✗ summary across all environments. Hover for every environment's state and value, tags, references and a dashboard link.
 
-![Hover table showing new_checkout across environments](docs/images/hover.png)
+![Hover: the A/B test with each variant's users, conversion, lift and chance to win, then every environment's state](docs/images/hover.png)
 
 ### Missing flags caught before they ship
 Keys that do not exist in Flagsmith are underlined with a "did you mean" quick fix, or created in Flagsmith from the editor. Stale flags are faded with a hint to remove them.
@@ -149,10 +151,10 @@ node seed.mjs
 
 </details>
 
-**3. Install Flag Responder.** Download `flag-responder-v0.7.0.vsix` from the [latest release](https://github.com/DaZeDLooN/flag-responder/releases/latest), then:
+**3. Install Flag Responder.** Download `flag-responder-v0.7.1.vsix` from the [latest release](https://github.com/DaZeDLooN/flag-responder/releases/latest), then:
 
 ```bash
-code --install-extension flag-responder-v0.7.0.vsix
+code --install-extension flag-responder-v0.7.1.vsix
 ```
 
 Or in VS Code: Extensions view, `...` menu, Install from VSIX. To build it yourself instead, see [Development](#development).
