@@ -13,7 +13,7 @@
 const base = (process.env.FLAGSMITH_URL ?? 'http://localhost:8000').replace(/\/+$/, '');
 const key = process.env.FLAGSMITH_API_KEY;
 const [status = 'unhealthy', feature = 'new_checkout', environment = 'Production'] = process.argv.slice(2);
-const projectName = process.env.FLAGSMITH_PROJECT ?? 'Toggle Wars Demo';
+const projectName = process.env.FLAGSMITH_PROJECT ?? 'FlagLens Demo';
 
 if (!key) {
   console.error('Set FLAGSMITH_API_KEY to an organisation API key first.');
@@ -38,9 +38,13 @@ async function api(method, path, body) {
 }
 const list = (d) => (Array.isArray(d) ? d : d.results);
 
-const project = list(await api('GET', '/projects/')).find((p) => p.name === projectName);
+// Without FLAGSMITH_PROJECT, the only project the key can see is fine too.
+const projects = list(await api('GET', '/projects/'));
+const project =
+  projects.find((p) => p.name === projectName) ??
+  (!process.env.FLAGSMITH_PROJECT && projects.length === 1 ? projects[0] : undefined);
 if (!project) {
-  throw new Error(`Project "${projectName}" not found.`);
+  throw new Error(`Project "${projectName}" not found. Set FLAGSMITH_PROJECT to your project's name.`);
 }
 let provider = list(await api('GET', `/projects/${project.id}/feature-health/providers/`)).find((p) => p.name === 'Webhook');
 if (!provider) {

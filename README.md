@@ -4,7 +4,7 @@
 
 **FlagLens is a VS Code extension and CLI that connects your code to your own Flagsmith instance.** It shows every flag's live state above the line that checks it, catches flag keys that do not exist before they ship, and turns a Feature Health alert from production into a red line on the exact `if` statement. From there, one confirmed click turns the flag off for everyone, segment and identity overrides included, and a second click copies an incident summary for your team.
 
-Built for Toggle Wars, Track 3: Build on Open Source Flagsmith. Everything here runs against a self-hosted, open-source Flagsmith started with one Docker Compose command.
+Everything here runs against self-hosted, open-source Flagsmith, started with one Docker Compose command.
 
 **Jump to:** [Quick start](#quick-start-about-5-minutes) · [Try the demo](#try-the-demo) · [How Flagsmith is used](#how-flagsmith-is-used) · [CLI and CI](#cli-and-ci) · [Troubleshooting](#troubleshooting)
 
@@ -97,25 +97,25 @@ cd ../demo-app
 node setup.mjs
 ```
 
-It waits for Flagsmith, signs up the admin account `admin@example.com` with a random password, creates the `Toggle Wars Demo` project with Development and Production, creates an organisation API key and loads the demo flags. At the end it prints the dashboard login and the key. Keep both private.
+It waits for Flagsmith, signs up the admin account `admin@example.com` with a random password, creates the `FlagLens Demo` project with Development and Production, creates an organisation API key and loads the demo flags. At the end it prints the dashboard login and the key. Keep both private.
 
 <details>
 <summary>Prefer to click through the dashboard, or already have an account?</summary>
 
 To reuse an existing account, set `FLAGSMITH_ADMIN_EMAIL` and `FLAGSMITH_ADMIN_PASSWORD` before `node setup.mjs`.
 
-To do it by hand: open http://localhost:8000 and sign up (the first user becomes the admin), create a project named `Toggle Wars Demo`, then open Organisation settings, API Keys, and create a key. Then load the demo flags:
+To do it by hand: open http://localhost:8000 and sign up (the first user becomes the admin), create a project named `FlagLens Demo`, then open Organisation settings, API Keys, and create a key. Then load the demo flags:
 
 ```bash
 # macOS and Linux
 export FLAGSMITH_API_KEY=<your key>
-node seed.mjs "Toggle Wars Demo"
+node seed.mjs
 ```
 
 ```powershell
 # Windows PowerShell
 $env:FLAGSMITH_API_KEY="<your key>"
-node seed.mjs "Toggle Wars Demo"
+node seed.mjs
 ```
 
 </details>
@@ -157,8 +157,8 @@ cd flaglens
 npm ci
 npm run compile
 node out/cli.js scan --dir ../demo-app                       # offline: every flag key found
-node out/cli.js check --dir ../demo-app --project "Toggle Wars Demo"
-node out/cli.js publish-refs --dir ../demo-app --project "Toggle Wars Demo"
+node out/cli.js check --dir ../demo-app --project "FlagLens Demo"
+node out/cli.js publish-refs --dir ../demo-app --project "FlagLens Demo"
 ```
 
 `check` exits with status 1 when code reads flags missing from Flagsmith (`--fail-on missing,unhealthy,stale` to widen it) and prints GitHub annotations when run in GitHub Actions. Configuration comes from `FLAGSMITH_URL`, `FLAGSMITH_API_KEY` and `FLAGSMITH_PROJECT`. Ready-made jobs for [GitHub Actions](docs/ci/github-actions.yml) and [GitLab CI](docs/ci/gitlab-ci.yml) are in `docs/ci`.

@@ -1,5 +1,5 @@
 // One-command setup for the FlagLens demo on a fresh self-hosted Flagsmith.
-// Creates the admin account (or logs in), an organisation, the "Toggle Wars Demo" project with
+// Creates the admin account (or logs in), an organisation, the "FlagLens Demo" project with
 // Development and Production environments and an organisation API key, then seeds the demo flags.
 //
 // Usage, from demo-app, after `docker compose -p flaglens up -d` in ../self-hosted:
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 const base = (process.env.FLAGSMITH_URL ?? 'http://localhost:8000').replace(/\/+$/, '');
 const email = process.env.FLAGSMITH_ADMIN_EMAIL ?? 'admin@example.com';
 const password = process.env.FLAGSMITH_ADMIN_PASSWORD ?? `Fl-${randomBytes(12).toString('base64url')}`;
-const projectName = process.argv[2] ?? 'Toggle Wars Demo';
+const projectName = process.argv[2] ?? 'FlagLens Demo';
 const organisationName = 'FlagLens Demo';
 const here = dirname(fileURLToPath(import.meta.url));
 

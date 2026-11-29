@@ -1,11 +1,11 @@
 // Seeds a Flagsmith project with the flags the demo app uses.
 // Usage (PowerShell):
-//   $env:FLAGSMITH_URL="http://localhost:8000"; $env:FLAGSMITH_API_KEY="<organisation API key>"; node seed.mjs "Toggle Wars Demo"
+//   $env:FLAGSMITH_URL="http://localhost:8000"; $env:FLAGSMITH_API_KEY="<organisation API key>"; node seed.mjs "FlagLens Demo"
 // Safe to run more than once: existing flags and tags are reused.
 
 const base = (process.env.FLAGSMITH_URL ?? 'http://localhost:8000').replace(/\/+$/, '') + '/api/v1';
 const key = process.env.FLAGSMITH_API_KEY;
-const projectName = process.argv[2] ?? 'Toggle Wars Demo';
+const projectName = process.argv[2] ?? 'FlagLens Demo';
 if (!key) {
   console.error('Set FLAGSMITH_API_KEY to an organisation API key first.');
   process.exit(1);
@@ -37,9 +37,12 @@ const FLAGS = [
   { name: 'holiday_theme_2025', description: 'Last year\'s holiday theme. Nobody reads this any more.', on: [] },
 ];
 
-const project = (await list('/projects/')).find((p) => p.name === projectName);
+// Without a name, the only project the key can see is fine too.
+const projects = await list('/projects/');
+const project =
+  projects.find((p) => p.name === projectName) ?? (!process.argv[2] && projects.length === 1 ? projects[0] : undefined);
 if (!project) {
-  throw new Error(`Project "${projectName}" not found. Create it in the dashboard first.`);
+  throw new Error(`Project "${projectName}" not found. Run setup.mjs, or pass your project's name: node seed.mjs "My project"`);
 }
 const envs = await list(`/environments/?project=${project.id}`);
 console.log(`Project ${project.name} (#${project.id}), environments: ${envs.map((e) => e.name).join(', ')}`);
