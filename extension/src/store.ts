@@ -22,9 +22,15 @@ export interface SavedConnection {
 }
 
 const CONNECTION_KEY = 'flaglens.connection';
+const RESTORE_KEY = 'flaglens.restorePlans';
+
+/** What a kill switch turned off, and when. */
+export interface RestorePlan extends KillResult {
+  at: string;
+}
 const secretKeyFor = (apiUrl: string) => `flaglens.apiKey:${apiUrl}`;
 
-/** Holds everything FlagLens knows about the connected Flagsmith project. */
+/** Holds everything Flag Responder knows about the connected Flagsmith project. */
 export class FlagStore implements vscode.Disposable {
   client?: FlagsmithClient;
   project?: Project;
@@ -49,6 +55,9 @@ export class FlagStore implements vscode.Disposable {
   private readonly incidentEmitter = new vscode.EventEmitter<Incident>();
   /** Fires once for each new unhealthy report from a Feature Health provider. */
   readonly onIncident = this.incidentEmitter.event;
+  private readonly recoveryEmitter = new vscode.EventEmitter<Incident>();
+  /** Fires once for each new healthy report: an alert that cleared. */
+  readonly onRecovered = this.recoveryEmitter.event;
   private seenHealth = new Set<number>();
   private healthPrimed = false;
   private timer?: NodeJS.Timeout;
@@ -316,7 +325,7 @@ export class FlagStore implements vscode.Disposable {
     return this.overrideCounts.get(env.api_key)?.get(feature.id);
   }
 
-  /** Who still gets the flag in this environment, when FlagLens has looked (open alerts only). */
+  /** Who still gets the flag in this environment, when Flag Responder has looked (open alerts only). */
   liveDetail(feature: Feature, env: Environment): LiveDetail | undefined {
     return this.liveDetails.get(`${env.api_key}:${feature.id}`);
   }
@@ -341,17 +350,69 @@ export class FlagStore implements vscode.Disposable {
   private detectIncidents(latest: FeatureHealthEvent[]): void {
     const recent = Date.now() - 10 * 60 * 1000;
     for (const e of latest) {
-      if (e.type !== 'UNHEALTHY' || this.seenHealth.has(e.id)) {
+      if (this.seenHealth.has(e.id)) {
         continue;
       }
       this.seenHealth.add(e.id);
       const feature = this.features.find((f) => f.id === e.feature);
-      // On the first load only surface fresh incidents, not old ones nobody resolved.
+      // On the first load only surface fresh reports, not old ones.
       if (feature && (this.healthPrimed || Date.parse(e.created_at) > recent)) {
-        this.incidentEmitter.fire({ feature, event: e, environment: this.environmentById(e.environment) });
+        const incident = { feature, event: e, environment: this.environmentById(e.environment) };
+        (e.type === 'UNHEALTHY' ? this.incidentEmitter : this.recoveryEmitter).fire(incident);
       }
     }
     this.healthPrimed = true;
+  }
+
+  /** The latest Feature Health report for a flag in one environment (or project-wide). */
+  latestHealth(feature: Feature, env: Environment): FeatureHealthEvent | undefined {
+    const events = this.health.get(feature.id) ?? [];
+    return events.find((e) => e.environment === env.id) ?? events.find((e) => e.environment === null);
+  }
+
+  /** What the kill switch turned off for this flag in this environment, kept until it is restored. */
+  restorePlan(feature: Feature, env: Environment): RestorePlan | undefined {
+    return this.restorePlans()[`${env.api_key}:${feature.id}`];
+  }
+
+  hasRestorePlans(): boolean {
+    return Object.keys(this.restorePlans()).length > 0;
+  }
+
+  private restorePlans(): Record<string, RestorePlan> {
+    return this.context.workspaceState.get<Record<string, RestorePlan>>(RESTORE_KEY, {});
+  }
+
+  private async saveRestorePlan(feature: Feature, env: Environment, plan: RestorePlan | undefined): Promise<void> {
+    const plans = { ...this.restorePlans() };
+    const key = `${env.api_key}:${feature.id}`;
+    if (plan) {
+      plans[key] = plan;
+    } else {
+      delete plans[key];
+    }
+    await this.context.workspaceState.update(RESTORE_KEY, plans);
+  }
+
+  /** Forgets what the kill switch turned off, when the team decides to keep the flag off. */
+  async dropRestorePlan(feature: Feature, env: Environment): Promise<void> {
+    await this.saveRestorePlan(feature, env, undefined);
+    this.fire();
+  }
+
+  /** Turns back on exactly what the kill switch turned off, then forgets the plan. */
+  async restoreAfterIncident(feature: Feature, env: Environment): Promise<KillResult> {
+    if (!this.client) {
+      throw new Error('Not connected');
+    }
+    const plan = this.restorePlan(feature, env);
+    if (!plan) {
+      throw new Error(`Nothing to restore for ${feature.name} in ${env.name}`);
+    }
+    const result = await this.client.restore(env, feature.id, plan);
+    await this.saveRestorePlan(feature, env, undefined);
+    await this.refresh();
+    return result;
   }
 
   /** Unhealthy flags that are still switched on where the alert fired: the ones that hurt users now. */
@@ -396,6 +457,9 @@ export class FlagStore implements vscode.Disposable {
       throw new Error('Not connected');
     }
     const result = await this.client.turnOffEverywhere(env, feature.id);
+    if (result.default || result.segments || result.identities) {
+      await this.saveRestorePlan(feature, env, { ...result, at: new Date().toISOString() });
+    }
     await this.refresh();
     return result;
   }
@@ -475,6 +539,7 @@ export class FlagStore implements vscode.Disposable {
     this.stopPolling();
     this.emitter.dispose();
     this.incidentEmitter.dispose();
+    this.recoveryEmitter.dispose();
   }
 }
 

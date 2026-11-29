@@ -1,4 +1,4 @@
-// Builds the incident summary FlagLens copies to the clipboard, ready to paste into
+// Builds the incident summary Flag Responder copies to the clipboard, ready to paste into
 // Slack, an incident channel or a GitHub issue. Pure functions, so they are unit tested.
 import { FeatureSegment, FeatureState, idOf } from './api';
 
@@ -40,6 +40,11 @@ export function isLive(live: LiveDetail | undefined): boolean {
 }
 
 /** "the default, segment beta_testers and 2 identity overrides". */
+/** "the default and segment internal_staff": what a kill switch turned off, from its record. */
+export function planText(plan: { default: boolean; segmentNames: string[]; identities: number }): string {
+  return describeLive({ default: plan.default, segments: plan.segmentNames, identities: plan.identities });
+}
+
 export function describeLive(live: LiveDetail): string {
   const parts: string[] = [];
   if (live.default) {

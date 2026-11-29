@@ -5,7 +5,8 @@ import { UsageIndex, referencesIn } from './usage';
 import { formatValue } from './views';
 import { codeSpan, escapeMarkdown as esc, safeHttpUrl } from './markdown';
 import { OverrideCounts } from './api';
-import { describeLive, isLive } from './incident';
+import { describeLive, isLive, planText } from './incident';
+import { duration } from './timing';
 
 /** " (+1 segment override)" for the hover table, or nothing. */
 function overrideNote(c: OverrideCounts | undefined): string {
@@ -97,6 +98,19 @@ export class FlagCodeLens implements vscode.CodeLensProvider {
           }),
         );
       }
+      for (const env of this.store.environments) {
+        const plan = this.store.restorePlan(feature, env);
+        if (!plan || this.store.latestHealth(feature, env)?.type === 'UNHEALTHY') {
+          continue;
+        }
+        lenses.push(
+          new vscode.CodeLens(range, {
+            title: `$(history) Kill switch turned this off in ${env.name} — turn back on for ${planText(plan)}`,
+            command: 'flaglens.restoreAfterIncident',
+            arguments: [{ key: ref.key, environmentKey: env.api_key }],
+          }),
+        );
+      }
     }
     return lenses;
   }
@@ -125,6 +139,7 @@ export class FlagHover implements vscode.HoverProvider {
         'flaglens.killSwitch',
         'flaglens.copyIncidentSummary',
         'flaglens.copyAlertRule',
+        'flaglens.restoreAfterIncident',
       ],
     };
     md.supportHtml = false;
@@ -175,6 +190,16 @@ export class FlagHover implements vscode.HoverProvider {
         md.appendMarkdown(` · [$(copy) Copy incident summary](command:flaglens.copyIncidentSummary?${args})`);
       }
       md.appendMarkdown('\n\n');
+    }
+    for (const env of this.store.environments) {
+      const plan = this.store.restorePlan(feature, env);
+      if (!plan) {
+        continue;
+      }
+      const args = encodeURIComponent(JSON.stringify([{ key: feature.name, environmentKey: env.api_key }]));
+      md.appendMarkdown(
+        `$(history) **Kill switch** turned it off in ${esc(env.name)} ${esc(duration(Date.now() - Date.parse(plan.at)))} ago for ${esc(planText(plan))} · [$(debug-restart) Turn those back on](command:flaglens.restoreAfterIncident?${args})\n\n`,
+      );
     }
     if (feature.description) {
       md.appendMarkdown(`${esc(feature.description)}\n\n`);
@@ -249,7 +274,7 @@ export class FlagDiagnostics implements vscode.Disposable {
             (suggestion ? ` Did you mean "${suggestion}"?` : ''),
           vscode.DiagnosticSeverity.Warning,
         );
-        d.source = 'FlagLens';
+        d.source = 'Flag Responder';
         d.code = DIAG_UNKNOWN;
         diags.push(d);
       } else if (feature && this.store.isUnhealthy(feature)) {
@@ -266,7 +291,7 @@ export class FlagDiagnostics implements vscode.Disposable {
             (live ? ' The flag is still on there.' : ''),
           live ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
         );
-        d.source = 'FlagLens';
+        d.source = 'Flag Responder';
         d.code = 'flaglens.unhealthy-flag';
         diags.push(d);
       } else if (feature && this.store.isStale(feature)) {
@@ -275,7 +300,7 @@ export class FlagDiagnostics implements vscode.Disposable {
           `Flag "${ref.key}" is tagged stale in Flagsmith. Consider removing this check and the flag.`,
           vscode.DiagnosticSeverity.Information,
         );
-        d.source = 'FlagLens';
+        d.source = 'Flag Responder';
         d.code = DIAG_STALE;
         d.tags = [vscode.DiagnosticTag.Unnecessary];
         diags.push(d);
@@ -302,7 +327,7 @@ export class FlagQuickFixes implements vscode.CodeActionProvider {
   ): vscode.CodeAction[] {
     const actions: vscode.CodeAction[] = [];
     for (const diag of context.diagnostics) {
-      if (diag.source !== 'FlagLens' || diag.code !== DIAG_UNKNOWN) {
+      if (diag.source !== 'Flag Responder' || diag.code !== DIAG_UNKNOWN) {
         continue;
       }
       const key = document.getText(diag.range);

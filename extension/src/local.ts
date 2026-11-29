@@ -43,7 +43,7 @@ export async function startLocalInstance(context: vscode.ExtensionContext, conne
 
   const terminal = vscode.window.createTerminal({ name: 'Flagsmith (local)' });
   terminal.show(true);
-  terminal.sendText(`docker compose -f "${target.fsPath}" -p flaglens up -d`);
+  terminal.sendText(`docker compose -f "${target.fsPath}" -p flag-responder up -d`);
 
   const ready = await vscode.window.withProgress(
     {

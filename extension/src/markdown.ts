@@ -1,4 +1,4 @@
-// Helpers for putting untrusted text into FlagLens hovers.
+// Helpers for putting untrusted text into Flag Responder hovers.
 //
 // Hovers are trusted Markdown so their toggle and kill-switch links work. Flag names,
 // descriptions, values, environment names and Feature Health alert text are written by

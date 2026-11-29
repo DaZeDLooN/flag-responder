@@ -1,4 +1,4 @@
-// Opens VS Code with FlagLens loaded from this folder and the demo app as the workspace.
+// Opens VS Code with Flag Responder loaded from this folder and the demo app as the workspace.
 // Uses absolute paths so it works from any shell (PowerShell, cmd, bash).
 const { spawn } = require('node:child_process');
 const path = require('node:path');

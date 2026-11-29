@@ -112,8 +112,15 @@ test('setEnabled publishes a new version in a versioned environment', async () =
   });
 });
 
+const links = { results: [{ id: 11, segment: 40, segment_name: 'beta' }, { id: 12, segment: 41, segment_name: 'staff' }], next: null };
+
 test('kill switch in a normal environment turns off the default and every override that is on', async () => {
-  const calls = script((c) => (c.method === 'GET' ? [200, allStates] : [200, {}]));
+  const calls = script((c) => {
+    if (c.url.includes('/feature-segments/')) {
+      return [200, links];
+    }
+    return c.method === 'GET' ? [200, allStates] : [200, {}];
+  });
   const result = await new FlagsmithClient(API, 'k').turnOffEverywhere(normal, 3);
   const writes = calls.filter((c) => c.method !== 'GET');
   assert.deepEqual(
@@ -131,7 +138,14 @@ test('kill switch in a normal environment turns off the default and every overri
     feature_segment: 11,
     feature_state_value: value,
   });
-  assert.deepEqual(result, { default: true, segments: 1, identities: 1 });
+  assert.deepEqual(result, {
+    default: true,
+    segments: 1,
+    identities: 1,
+    segmentIds: [40],
+    segmentNames: ['beta'],
+    identityIds: [5],
+  });
 });
 
 test('kill switch in a versioned environment publishes one version, then patches identities', async () => {
@@ -153,7 +167,14 @@ test('kill switch in a versioned environment publishes one version, then patches
     ],
   });
   assert.equal(writes[1].url, `${API}/environments/prodKey/identities/5/featurestates/23/`);
-  assert.deepEqual(result, { default: true, segments: 1, identities: 1 });
+  assert.deepEqual(result, {
+    default: true,
+    segments: 1,
+    identities: 1,
+    segmentIds: [40],
+    segmentNames: ['beta'],
+    identityIds: [5],
+  });
 });
 
 test('kill switch writes nothing when everything is already off', async () => {
@@ -161,5 +182,63 @@ test('kill switch writes nothing when everything is already off', async () => {
   const calls = script(() => [200, off]);
   const result = await new FlagsmithClient(API, 'k').turnOffEverywhere(normal, 3);
   assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
-  assert.deepEqual(result, { default: false, segments: 0, identities: 0 });
+  assert.deepEqual(result, { default: false, segments: 0, identities: 0, segmentIds: [], segmentNames: [], identityIds: [] });
+});
+
+// After a kill switch: everything is off, plus an override for another segment that was always off.
+const afterKill = { results: allStates.results.map((s) => ({ ...s, enabled: false })), next: null };
+const plan = { default: true, segments: 1, identities: 1, segmentIds: [40], segmentNames: ['beta'], identityIds: [5] };
+
+test('restore in a normal environment turns back on only what the kill switch turned off', async () => {
+  const calls = script((c) => {
+    if (c.url.includes('/feature-segments/')) {
+      return [200, links];
+    }
+    return c.method === 'GET' ? [200, afterKill] : [200, {}];
+  });
+  const result = await new FlagsmithClient(API, 'k').restore(normal, 3, plan);
+  const writes = calls.filter((c) => c.method !== 'GET');
+  assert.deepEqual(
+    writes.map((c) => `${c.method} ${c.url.replace(API, '')}`),
+    [
+      'PATCH /environments/prodKey/featurestates/21/',
+      'PUT /features/featurestates/22/',
+      'PATCH /environments/prodKey/identities/5/featurestates/23/',
+    ],
+  );
+  assert.ok(writes.every((c) => (c.body as { enabled: boolean }).enabled === true));
+  assert.deepEqual(result.segmentNames, ['beta'], 'the staff override (segment 41) was never on, so it stays off');
+});
+
+test('restore in a versioned environment finds overrides by segment, not by state id', async () => {
+  // A new version gives every state a new id; the segment link is what identifies the override.
+  const renumbered = { results: afterKill.results.map((s) => ({ ...s, id: s.id + 100, feature_segment: s.feature_segment ? Number(s.feature_segment) + 100 : null })), next: null };
+  const calls = script((c) => {
+    if (c.url.includes('/feature-segments/')) {
+      return [200, { results: [{ id: 111, segment: 40, segment_name: 'beta' }, { id: 112, segment: 41, segment_name: 'staff' }], next: null }];
+    }
+    return c.method === 'GET' ? [200, renumbered] : [201, {}];
+  });
+  await new FlagsmithClient(API, 'k').restore(versioned, 3, plan);
+  const writes = calls.filter((c) => c.method !== 'GET');
+  assert.deepEqual(writes[0].body, {
+    publish_immediately: true,
+    feature_states_to_update: [
+      { feature_segment: null, enabled: true, feature_state_value: value },
+      { feature_segment: { segment: 40 }, enabled: true, feature_state_value: value },
+    ],
+  });
+  assert.equal(writes[1].url, `${API}/environments/prodKey/identities/5/featurestates/123/`);
+});
+
+test('restore leaves the default alone when the kill switch did not touch it', async () => {
+  const calls = script((c) => {
+    if (c.url.includes('/feature-segments/')) {
+      return [200, links];
+    }
+    return c.method === 'GET' ? [200, afterKill] : [200, {}];
+  });
+  await new FlagsmithClient(API, 'k').restore(normal, 3, { ...plan, default: false, identities: 0, identityIds: [] });
+  const writes = calls.filter((c) => c.method !== 'GET');
+  assert.deepEqual(writes.map((c) => `${c.method} ${c.url.replace(API, '')}`), ['PUT /features/featurestates/22/']);
 });

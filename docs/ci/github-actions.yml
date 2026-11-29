@@ -19,14 +19,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          repository: DaZeDLooN/toggle-wars
-          path: .flaglens
+          repository: DaZeDLooN/flag-responder
+          path: .flag-responder
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: cd .flaglens/flaglens && npm ci && npm run compile
+      - run: cd .flag-responder/extension && npm ci && npm run compile
       - name: Fail on flags missing from Flagsmith or unhealthy and still on
-        run: node .flaglens/flaglens/out/cli.js check --dir . --fail-on missing,unhealthy
+        run: node .flag-responder/extension/out/cli.js check --dir . --fail-on missing,unhealthy
       - name: Publish code references (main only)
         if: github.ref == 'refs/heads/main'
-        run: node .flaglens/flaglens/out/cli.js publish-refs --dir .
+        run: node .flag-responder/extension/out/cli.js publish-refs --dir .

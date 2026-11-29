@@ -1,14 +1,14 @@
 # Add to .gitlab-ci.yml. Flagsmith's own Code References scanner is GitHub-only; this job brings
 # missing-flag checks and Code References to GitLab, including self-managed GitLab.
 # Set CI/CD variables FLAGSMITH_URL, FLAGSMITH_API_KEY (masked) and FLAGSMITH_PROJECT.
-flaglens:
+flag-responder:
   image: node:20
   stage: test
   script:
-    - git clone --depth 1 https://github.com/DaZeDLooN/toggle-wars.git /tmp/flaglens
-    - (cd /tmp/flaglens/flaglens && npm ci && npm run compile)
-    - node /tmp/flaglens/flaglens/out/cli.js check --dir . --fail-on missing,unhealthy
+    - git clone --depth 1 https://github.com/DaZeDLooN/flag-responder.git /tmp/flag-responder
+    - (cd /tmp/flag-responder/extension && npm ci && npm run compile)
+    - node /tmp/flag-responder/extension/out/cli.js check --dir . --fail-on missing,unhealthy
     - |
       if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
-        node /tmp/flaglens/flaglens/out/cli.js publish-refs --dir . --repo-url "$CI_PROJECT_URL"
+        node /tmp/flag-responder/extension/out/cli.js publish-refs --dir . --repo-url "$CI_PROJECT_URL"
       fi

@@ -1,4 +1,4 @@
-// Reads repository facts straight from git, so FlagLens and the CLI agree on paths and commits
+// Reads repository facts straight from git, so Flag Responder and the CLI agree on paths and commits
 // regardless of editor state.
 import { execFile } from 'node:child_process';
 import { toHttpsRepoUrl } from './gitUrl';

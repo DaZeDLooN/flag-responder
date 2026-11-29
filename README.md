@@ -1,33 +1,46 @@
-# FlagLens: self-hosted Flagsmith, inside your editor
+# Flag Responder
 
-[![CI](https://github.com/DaZeDLooN/toggle-wars/actions/workflows/ci.yml/badge.svg)](https://github.com/DaZeDLooN/toggle-wars/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/DaZeDLooN/toggle-wars)](https://github.com/DaZeDLooN/toggle-wars/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+**Handle Flagsmith incidents from VS Code, at the line of code that reads the flag.**
 
-**FlagLens is a VS Code extension and CLI that connects your code to your own Flagsmith instance.** It shows every flag's live state above the line that checks it, catches flag keys that do not exist before they ship, and turns a Feature Health alert from production into a red line on the exact `if` statement. From there, one confirmed click turns the flag off for everyone, segment and identity overrides included, and a second click copies an incident summary for your team.
+[![CI](https://github.com/DaZeDLooN/flag-responder/actions/workflows/ci.yml/badge.svg)](https://github.com/DaZeDLooN/flag-responder/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/DaZeDLooN/flag-responder)](https://github.com/DaZeDLooN/flag-responder/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Everything here runs against self-hosted, open-source Flagsmith, started with one Docker Compose command.
+When monitoring says a feature is broken, Flag Responder puts the alert on the `if` statement that reads the flag, shows who is still getting it, and turns it off for all of them in one confirmed step. When the alert clears, it turns back on exactly what it turned off. Day to day, it shows each flag's live state above the code that checks it and catches flag keys that don't exist in Flagsmith.
+
+It is built for self-hosted, open-source Flagsmith, which the quick start runs for you with Docker.
 
 **Jump to:** [Quick start](#quick-start-about-5-minutes) · [Try the demo](#try-the-demo) · [How Flagsmith is used](#how-flagsmith-is-used) · [CLI and CI](#cli-and-ci) · [Troubleshooting](#troubleshooting)
 
-![FlagLens showing flag state above each flag check, a stale flag and a missing flag](docs/images/overview.png)
+![Flag Responder showing flag state above each flag check, a stale flag and a missing flag](docs/images/overview.png)
 
-## The problem
+## Why I built it
 
-Feature flags live in a dashboard; the code that reads them lives in an editor. That gap causes real bugs:
+A flag incident usually goes like this. An alert fires, someone works out which flag it is about, finds the code, opens the dashboard and switches the flag off. With Flagsmith there is a trap in that last step: Flagsmith checks identity overrides first, then segment overrides, then the environment default. Switch off only the default and everyone in an override keeps getting the broken code. And once the problem is fixed, someone has to remember which overrides were on before.
 
-- **Typos fail silently.** `isFeatureEnabled('new_chekout')` compiles, runs and quietly returns `false` forever, because Flagsmith SDKs fall back to a default for unknown keys. The demo app contains exactly this bug: a discount that never applies.
-- **"Is this on in production?"** means a context switch to the dashboard, every time.
-- **Incidents are far from code.** When monitoring flags a feature as unhealthy, someone has to find which flag, which file and which line, then find the dashboard and the switch.
-- **Flag debt is invisible.** Stale flags stay in code for months; flags nobody reads pile up in Flagsmith.
-- **Self-hosters get less tooling.** Flagsmith's GitHub integration is SaaS-only, its Code References scanner runs only as a GitHub Action, and there is no Flagsmith editor extension at all.
+Flag Responder handles that whole loop in the editor:
 
-Hosted flag services already ship editor extensions ([LaunchDarkly](https://github.com/launchdarkly/ld-vscode), [PostHog](https://posthog.com/docs/vscode-extension/flag-management), [DevCycle](https://devcycle.com/blog/bring-feature-flags-to-your-ide-with-the-new-vs-code-extension), [ConfigCat](https://github.com/configcat/vscode-extension-configcat)). FlagLens brings that workflow to self-hosted, open-source Flagsmith and builds on what is specific to Flagsmith: Feature Health alerts shown on the exact line with a confirmed rollback, its `STALE` and `UNHEALTHY` tags, and Code References published from any CI.
+1. **The alert lands on the line.** A Flagsmith Feature Health alert (from Prometheus, Grafana or any webhook) turns the `if` that reads the flag red, and tells you when the flag last changed, for example "changed 4 minutes before the alert".
+2. **Off for everyone, not just the default.** The kill switch lists who still gets the flag (the default, each segment override, each identity override) and turns all of them off in one confirmed step, on normal and versioned environments.
+3. **The team gets the facts.** One click copies a Markdown incident summary: the alert, who still had the flag, when it changed, and links to each line that reads it.
+4. **Back to how it was.** When Feature Health reports the flag healthy again, Flag Responder offers to turn back on exactly what the kill switch turned off, and nothing else.
+5. **Alerts that know which flag they are about.** One command writes the Prometheus rule and Alertmanager receiver for any flag, with the labels Flagsmith expects.
 
-## What FlagLens does
+### How it compares
+
+| | LaunchDarkly or PostHog VS Code extension | Turning the flag off in the dashboard | Flag Responder |
+|---|---|---|---|
+| Works with self-hosted Flagsmith | No, their own platforms | Yes | Yes |
+| Flag state and unknown keys in the editor | Yes | No | Yes |
+| Production alert shown on the line of code | No | No | Yes |
+| Turns off segment and identity overrides too | n/a | One at a time | Yes, in one step |
+| Puts back exactly what was turned off | n/a | From memory | Yes |
+| Writes the alert rule that feeds it | n/a | No | Yes |
+
+Hosted platforms such as LaunchDarkly can also roll a flag back automatically when a metric breaks. Flag Responder keeps a person in the loop instead, and brings the decision to the developer who owns the code, on Flagsmith you run yourself. Flagsmith has no official editor extension.
+
+## What it does
 
 ### Alert-to-line kill switch
-When a Feature Health provider reports a flag unhealthy, FlagLens notifies you, opens the exact check and turns the status bar red. It also says when the flag last changed relative to the alert ("changed 4 minutes before the alert"), the first question in any flag incident.
-
-The kill switch checks who still gets the flag, not just the environment default. Flagsmith evaluates identity overrides first, then segment overrides, then the default, so turning off only the default can leave a segment on the broken path. FlagLens lists the overrides that are on and turns off all of them in one confirmed step, on normal and versioned environments. No dashboard hunt, no deploy.
+When a Feature Health provider reports a flag unhealthy, Flag Responder notifies you, opens the exact check and turns the status bar red. The kill switch then checks who still gets the flag, not just the environment default, and turns off every part that is on in one confirmed step. No dashboard hunt, no deploy.
 
 ![Kill switch: still on for segment internal_staff although the default is off](docs/images/kill-switch.png)
 
@@ -35,8 +48,11 @@ The kill switch checks who still gets the flag, not just the environment default
 
 ![Feature Health notification with Show in code, Turn off in Production and Copy summary](docs/images/incident-notification.png)
 
-### Alert rules for any flag, in one click
-Feature Health only helps if your monitoring knows which flag an alert is about. **Create a Prometheus alert rule** (in the flag's hover, its right-click menu in the sidebar, or the Command Palette) sets up the project's Alertmanager-compatible Feature Health provider if it is missing, then copies a ready rule and receiver: the `flagsmith_feature` and `flagsmith_environment` labels Flagsmith matches on, the exact environment name, the webhook URL and `send_resolved: true`, so the flag goes healthy again when the alert clears. You only write the query.
+### Restore after the incident
+The kill switch remembers exactly what it turned off. When Feature Health reports the flag healthy again, a notification offers to turn those back on: the same default, the same segment overrides, the same identity overrides. A code lens and the hover offer the same while it waits. Anything already back on stays as it is, and so does everything the kill switch did not touch. Versioned environments work too, because overrides are matched by segment and identity rather than by feature-state id.
+
+### Alert rules for any flag
+Feature Health only helps if your monitoring knows which flag an alert is about. **Create a Prometheus alert rule** (in the flag's hover, its right-click menu in the sidebar, or the Command Palette) sets up the project's Alertmanager-compatible Feature Health provider if it is missing, then copies a ready rule and receiver: the `flagsmith_feature` and `flagsmith_environment` labels, the exact environment name, the webhook URL and `send_resolved: true`, so the flag goes healthy again when the alert clears. You only write the query.
 
 ### Flag state where you read it
 A code lens above every flag check shows its state in the current environment with a one-click toggle and a ✓/✗ summary across all environments. Hover for every environment's state and value, tags, references and a dashboard link.
@@ -63,13 +79,14 @@ Publish where each flag is used to Flagsmith's Code References from a local chec
 
 ### How Flagsmith is used
 
-| FlagLens feature | Flagsmith capability |
+| Flag Responder feature | Flagsmith capability |
 |---|---|
 | Flag state, hover, toggles, audit | Admin API: projects, environments, features, feature states, tags |
 | Toggles in versioned environments | Feature versioning (v2 versions API) |
 | Missing-flag quick fix | Admin API: create feature |
 | Stale and unhealthy markers | `STALE` and `UNHEALTHY` system tags |
 | Kill switch and incident alerts | Feature Health events and the webhook provider |
+| Restore after the incident | `HEALTHY` Feature Health events; overrides matched by segment and identity id, so it works across feature versions |
 | Kill switch that covers every override | Segment overrides (feature segments) and identity overrides, through both the classic and the v2 versioning APIs |
 | Override counts in hovers and the sidebar | Per-environment feature listing (`num_segment_overrides`, `num_identity_overrides`) |
 | "Changed 4 minutes before the alert" | Feature state `updated_at` compared with the Feature Health event time |
@@ -87,7 +104,7 @@ You need Docker, Node.js 18 or later and VS Code 1.90 or later. Commands are the
 
 ```bash
 cd self-hosted
-docker compose -p flaglens up -d
+docker compose -p flag-responder up -d
 ```
 
 **2. Create the demo account, project and flags** with one command:
@@ -97,14 +114,14 @@ cd ../demo-app
 node setup.mjs
 ```
 
-It waits for Flagsmith, signs up the admin account `admin@example.com` with a random password, creates the `FlagLens Demo` project with Development and Production, creates an organisation API key and loads the demo flags. At the end it prints the dashboard login and the key. Keep both private.
+It waits for Flagsmith, signs up the admin account `admin@example.com` with a random password, creates the `Flag Responder Demo` project with Development and Production, creates an organisation API key and loads the demo flags. At the end it prints the dashboard login and the key. Keep both private.
 
 <details>
 <summary>Prefer to click through the dashboard, or already have an account?</summary>
 
 To reuse an existing account, set `FLAGSMITH_ADMIN_EMAIL` and `FLAGSMITH_ADMIN_PASSWORD` before `node setup.mjs`.
 
-To do it by hand: open http://localhost:8000 and sign up (the first user becomes the admin), create a project named `FlagLens Demo`, then open Organisation settings, API Keys, and create a key. Then load the demo flags:
+To do it by hand: open http://localhost:8000 and sign up (the first user becomes the admin), create a project named `Flag Responder Demo`, then open Organisation settings, API Keys, and create a key. Then load the demo flags:
 
 ```bash
 # macOS and Linux
@@ -120,15 +137,15 @@ node seed.mjs
 
 </details>
 
-**3. Install FlagLens.** Download `flaglens-v0.5.0.vsix` from the [latest release](https://github.com/DaZeDLooN/toggle-wars/releases/latest), then:
+**3. Install Flag Responder.** Download `flag-responder-v0.6.0.vsix` from the [latest release](https://github.com/DaZeDLooN/flag-responder/releases/latest), then:
 
 ```bash
-code --install-extension flaglens-v0.5.0.vsix
+code --install-extension flag-responder-v0.6.0.vsix
 ```
 
 Or in VS Code: Extensions view, `...` menu, Install from VSIX. To build it yourself instead, see [Development](#development).
 
-**4. Connect.** Open the `demo-app` folder in VS Code, run **FlagLens: Connect to Flagsmith** from the Command Palette, keep `http://localhost:8000` and paste the key that setup printed. The key goes into VS Code's secret storage (your OS keychain), never into settings or files.
+**4. Connect.** Open the `demo-app` folder in VS Code, run **Flag Responder: Connect to Flagsmith** from the Command Palette, keep `http://localhost:8000` and paste the key that setup printed. The key goes into VS Code's secret storage (your OS keychain), never into settings or files.
 
 You should now see flag states above the checks in `demo-app/src/checkout.ts`. Carry on with the demo below.
 
@@ -142,9 +159,10 @@ The incident steps run scripts that need the key in your terminal; `setup.mjs` p
 | Put the cursor on `new_chekout`, open the lightbulb | "Change to new_checkout" and "Create in Flagsmith" |
 | Click "toggle" on `new_checkout` | It flips in Flagsmith within a second; the dashboard agrees |
 | Click the status bar, choose Production, toggle | Amber status bar and a confirmation dialog |
-| Run `node simulate-incident.mjs unhealthy` in `demo-app` | Within 15 seconds: notification, red status bar, red line and a 🔥 "turn off in Production" lens. `new_checkout` is off by default in Production but on for the `internal_staff` segment, and FlagLens counts that as live |
+| Run `node simulate-incident.mjs unhealthy` in `demo-app` | Within 15 seconds: notification, red status bar, red line and a 🔥 "turn off in Production" lens. `new_checkout` is off by default in Production but on for the `internal_staff` segment, and Flag Responder counts that as live |
 | Click the 🔥 lens | The dialog quotes the alert, says when the flag last changed, and shows "Still on for segment internal_staff" |
-| Confirm "Turn off for everyone in Production", then "Copy incident summary" | The default and the segment override are off; a Markdown incident brief is on your clipboard. Run `node simulate-incident.mjs healthy` to clear the alert and `node seed.mjs` to restore the demo |
+| Confirm "Turn off for everyone in Production", then "Copy incident summary" | The `internal_staff` override is off, so nobody gets the flag; a Markdown incident brief is on your clipboard |
+| Run `node simulate-incident.mjs healthy` | Within 15 seconds: "healthy again" with **Turn those back on…**. Confirm it and `internal_staff` gets the flag again, exactly as before the incident |
 | Hover `new_checkout`, click **Alert rule**, choose Production | A YAML tab with a Prometheus rule and Alertmanager receiver for that flag, also on your clipboard |
 | Click the cloud icon in the Code audit view | Code references published; open the flag in Flagsmith to see them |
 
@@ -153,12 +171,12 @@ The incident steps run scripts that need the key in your terminal; `setup.mjs` p
 ## CLI and CI
 
 ```bash
-cd flaglens
+cd extension
 npm ci
 npm run compile
 node out/cli.js scan --dir ../demo-app                       # offline: every flag key found
-node out/cli.js check --dir ../demo-app --project "FlagLens Demo"
-node out/cli.js publish-refs --dir ../demo-app --project "FlagLens Demo"
+node out/cli.js check --dir ../demo-app --project "Flag Responder Demo"
+node out/cli.js publish-refs --dir ../demo-app --project "Flag Responder Demo"
 ```
 
 `check` exits with status 1 when code reads flags missing from Flagsmith (`--fail-on missing,unhealthy,stale` to widen it) and prints GitHub annotations when run in GitHub Actions. Configuration comes from `FLAGSMITH_URL`, `FLAGSMITH_API_KEY` and `FLAGSMITH_PROJECT`. Ready-made jobs for [GitHub Actions](docs/ci/github-actions.yml) and [GitLab CI](docs/ci/gitlab-ci.yml) are in `docs/ci`.
@@ -167,8 +185,8 @@ node out/cli.js publish-refs --dir ../demo-app --project "FlagLens Demo"
 
 ```mermaid
 flowchart LR
-  code[Your code] -->|scanned locally| ext[FlagLens in VS Code]
-  cli[FlagLens CLI in CI] -->|same scanner| api
+  code[Your code] -->|scanned locally| ext[Flag Responder in VS Code]
+  cli[Flag Responder CLI in CI] -->|same scanner| api
   ext -->|Admin API: flags, states, tags, versions| api[Flagsmith API]
   ext -->|Code References| api
   mon[Monitoring: Grafana, Alertmanager...] -->|Feature Health webhook| api
@@ -176,13 +194,13 @@ flowchart LR
 ```
 
 - The scanner reads JavaScript, TypeScript, Vue, Svelte, Python, Go, Java, Kotlin, C#, Ruby, PHP, Swift, Dart and Rust files and recognises the Flagsmith SDKs' call shapes (`isFeatureEnabled`, `hasFeature`, `getFeatureValue`, `is_feature_enabled`, `useFlags([...])` and more). Teams with wrappers add their own patterns with `flaglens.extraPatterns`.
-- FlagLens polls the Admin API every 15 seconds (configurable), four times less often while VS Code is in the background, and catches up as soon as you return. It retries with backoff when the instance is slow or still starting. Override details are fetched only for flags with an open alert.
+- Flag Responder polls the Admin API every 15 seconds (configurable), four times less often while VS Code is in the background, and catches up as soon as you return. It retries with backoff when the instance is slow or still starting. Override details are fetched only for flags with an open alert.
 - Toggles use the versioned-environments API automatically when an environment has feature versioning enabled.
 
 ## Repository layout
 
 ```
-flaglens/        VS Code extension and CLI (TypeScript, no runtime dependencies)
+extension/       VS Code extension and CLI (TypeScript, no runtime dependencies)
   src/           api client, scanner, editor features, views, CLI, tests
 demo-app/        a small storefront reading flags through three SDKs; setup, seed and incident scripts
 self-hosted/     Docker Compose for open-source Flagsmith (secrets via .env, see .env.example)
@@ -209,25 +227,25 @@ docs/            screenshots and CI examples
 | Problem | Fix |
 |---|---|
 | `docker compose` fails because port 8000 is in use | Free port 8000, or in `self-hosted/docker-compose.yml` change `"8000:8000"` to `"8080:8000"` and `FLAGSMITH_DOMAIN` to `localhost:8080`, then use http://localhost:8080 everywhere. |
-| FlagLens cannot reach Flagsmith | The containers may still be starting; wait 30 seconds. `docker ps` should list three containers whose names start with `flaglens`. |
+| Flag Responder cannot reach Flagsmith | The containers may still be starting; wait 30 seconds. `docker ps` should list three containers whose names start with `flag-responder`. |
 | `setup.mjs` says it could not create `admin@example.com` | That account already exists. Set `FLAGSMITH_ADMIN_EMAIL` and `FLAGSMITH_ADMIN_PASSWORD` to its login and run it again. |
 | `seed.mjs` says the project was not found | The name must match exactly, or pass your own project name as the argument. |
 | Windows: "npm.ps1 cannot be loaded" | PowerShell's execution policy blocks npm's script; use `npm.cmd` instead of `npm`. |
 | Windows PowerShell 5: "The token '&&' is not a valid statement separator" | Run the commands one per line, as written in this README. |
-| A Feature Health alert takes a while to show | FlagLens polls every 15 seconds; set `flaglens.pollSeconds` as low as 5 for demos. |
+| A Feature Health alert takes a while to show | Flag Responder polls every 15 seconds; set `flaglens.pollSeconds` as low as 5 for demos. |
 
 ## Development
 
 ```bash
-cd flaglens
+cd extension
 npm ci
 npm test            # compile and run the unit tests
-npm run package     # build flaglens-<version>.vsix
-npm run dev         # open VS Code with FlagLens loaded from source and the demo app as workspace
+npm run package     # build flag-responder-<version>.vsix
+npm run dev         # open VS Code with Flag Responder loaded from source and the demo app as workspace
 ```
 
 On Windows PowerShell, use `npm.cmd` if `npm` is blocked by the execution policy.
 
 ## License
 
-MIT. FlagLens is a community project and is not affiliated with Flagsmith.
+MIT. Flag Responder is a community project and is not affiliated with Flagsmith.

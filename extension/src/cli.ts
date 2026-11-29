@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// FlagLens CLI: the same flag checks as the editor, for any CI system (GitHub Actions, GitLab CI,
+// Flag Responder CLI: the same flag checks as the editor, for any CI system (GitHub Actions, GitLab CI,
 // Bitbucket, Jenkins) and any Flagsmith instance, self-hosted or SaaS.
 //
-//   flaglens scan                  list flag keys found in code (offline)
-//   flaglens check                 compare code with Flagsmith; exit 1 on problems
-//   flaglens publish-refs          send code references to Flagsmith from any git repository
+//   flag-responder scan                  list flag keys found in code (offline)
+//   flag-responder check                 compare code with Flagsmith; exit 1 on problems
+//   flag-responder publish-refs          send code references to Flagsmith from any git repository
 //
 // Configuration: FLAGSMITH_URL (default http://localhost:8000), FLAGSMITH_API_KEY (organisation key),
 // FLAGSMITH_PROJECT (name or id). Flags override: --url --project --dir --fail-on --repo-url --format.
@@ -83,7 +83,7 @@ export function scanDirectory(dir: string, extra: RegExp[] = []): Map<string, (L
 }
 
 function fail(message: string): never {
-  console.error(`flaglens: ${message}`);
+  console.error(`flag-responder: ${message}`);
   process.exit(2);
 }
 
@@ -126,7 +126,7 @@ function print(findings: Finding[], format: string): void {
         console.log(`    ${l.file}:${l.line}`);
         if (ci && kind !== 'unreferenced') {
           const level = kind === 'missing' || kind === 'unhealthy' ? 'error' : 'warning';
-          console.log(`::${level} file=${l.file},line=${l.line},title=FlagLens ${labels[kind]}::${f.message}`);
+          console.log(`::${level} file=${l.file},line=${l.line},title=Flag Responder ${labels[kind]}::${f.message}`);
         }
       }
     }
@@ -162,15 +162,15 @@ async function main(): Promise<void> {
     );
     const usages = scanDirectory(dir, extra);
     const findings = buildReport(usages, { features, tags, environments, states, health });
-    console.log(`FlagLens: ${usages.size} flag keys in code, ${features.length} flags in "${project.name}" on ${url}`);
+    console.log(`Flag Responder: ${usages.size} flag keys in code, ${features.length} flags in "${project.name}" on ${url}`);
     print(findings, String(args.format ?? 'auto'));
     const failOn = String(args['fail-on'] ?? 'missing').split(',').map((s) => s.trim());
     const failing = findings.filter((f) => failOn.includes(f.kind));
     if (failing.length) {
-      console.error(`\nflaglens check failed: ${failing.length} finding(s) in ${failOn.join(', ')}.`);
+      console.error(`\nflag-responder check failed: ${failing.length} finding(s) in ${failOn.join(', ')}.`);
       process.exit(1);
     }
-    console.log('\nflaglens check passed.');
+    console.log('\nflag-responder check passed.');
     return;
   }
 
@@ -202,12 +202,12 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.log(`FlagLens CLI
+  console.log(`Flag Responder CLI
 
-  flaglens scan          [--dir .]                         list flag keys in code (no network)
-  flaglens check         [--dir .] [--project NAME|ID]     compare code with Flagsmith
+  flag-responder scan          [--dir .]                         list flag keys in code (no network)
+  flag-responder check         [--dir .] [--project NAME|ID]     compare code with Flagsmith
                          [--fail-on missing,unhealthy,stale] [--format auto|text|json|github]
-  flaglens publish-refs  [--dir .] [--project NAME|ID] [--repo-url URL]
+  flag-responder publish-refs  [--dir .] [--project NAME|ID] [--repo-url URL]
 
 Environment: FLAGSMITH_URL (default http://localhost:8000), FLAGSMITH_API_KEY, FLAGSMITH_PROJECT`);
 }

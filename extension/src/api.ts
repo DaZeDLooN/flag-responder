@@ -75,11 +75,25 @@ export interface OverrideCounts {
   identities: number;
 }
 
-/** What the kill switch turned off. */
+/**
+ * What the kill switch turned off (or a restore turned back on), by keys that stay stable across
+ * feature versions: segment ids and identity ids, not feature-state ids.
+ */
 export interface KillResult {
   default: boolean;
   segments: number;
   identities: number;
+  segmentIds: number[];
+  segmentNames: string[];
+  identityIds: number[];
+}
+
+function isIdentityState(s: FeatureState): boolean {
+  return idOf(s.identity) !== undefined;
+}
+
+function isSegmentState(s: FeatureState): boolean {
+  return !isIdentityState(s) && idOf(s.feature_segment) !== undefined;
 }
 
 /** Flagsmith returns related objects either as an id or as an object with an id. */
@@ -227,22 +241,58 @@ export class FlagsmithClient {
    */
   async turnOffEverywhere(env: Environment, featureId: number): Promise<KillResult> {
     const on = (await this.listAllStates(env.id, featureId)).filter((s) => s.enabled);
-    const identities = on.filter((s) => idOf(s.identity) !== undefined);
-    const segments = on.filter((s) => idOf(s.identity) === undefined && idOf(s.feature_segment) !== undefined);
-    const fallback = on.find((s) => idOf(s.identity) === undefined && idOf(s.feature_segment) === undefined);
+    return this.writeStates(env, featureId, on, false);
+  }
+
+  /**
+   * Undoes a kill switch: turns back on exactly what it turned off (the default, the same segment
+   * overrides and the same identity overrides), and nothing else. States that are already on stay
+   * as they are, and overrides deleted since are skipped.
+   */
+  async restore(env: Environment, featureId: number, plan: KillResult): Promise<KillResult> {
+    const states = await this.listAllStates(env.id, featureId);
+    const hasSegments = states.some((s) => isSegmentState(s));
+    const links = hasSegments && plan.segmentIds.length ? await this.listFeatureSegments(env.id, featureId) : [];
+    const segmentOf = new Map(links.map((l) => [l.id, l.segment]));
+    const targets = states.filter((s) => {
+      if (s.enabled) {
+        return false;
+      }
+      if (isIdentityState(s)) {
+        return plan.identityIds.includes(idOf(s.identity)!);
+      }
+      if (isSegmentState(s)) {
+        return plan.segmentIds.includes(segmentOf.get(idOf(s.feature_segment)!) ?? -1);
+      }
+      return plan.default;
+    });
+    return this.writeStates(env, featureId, targets, true, links);
+  }
+
+  /** Sets `enabled` on the given states of one flag, through the API each kind of state needs. */
+  private async writeStates(
+    env: Environment,
+    featureId: number,
+    targets: FeatureState[],
+    enabled: boolean,
+    knownLinks?: FeatureSegment[],
+  ): Promise<KillResult> {
+    const identities = targets.filter((s) => isIdentityState(s));
+    const segments = targets.filter((s) => isSegmentState(s));
+    const fallback = targets.find((s) => !isIdentityState(s) && !isSegmentState(s));
+    const links = segments.length ? (knownLinks ?? (await this.listFeatureSegments(env.id, featureId))) : [];
+    const linkOf = new Map(links.map((l) => [l.id, l]));
 
     if (env.use_v2_feature_versioning) {
       // Versioned environments change the default and segment overrides through one new version.
       if (fallback || segments.length) {
-        const links = segments.length ? await this.listFeatureSegments(env.id, featureId) : [];
-        const segmentOf = new Map(links.map((l) => [l.id, l.segment]));
         await this.request('POST', `/environments/${env.id}/features/${featureId}/versions/`, {
           publish_immediately: true,
           feature_states_to_update: [
-            ...(fallback ? [{ feature_segment: null, enabled: false, feature_state_value: fallback.feature_state_value }] : []),
+            ...(fallback ? [{ feature_segment: null, enabled, feature_state_value: fallback.feature_state_value }] : []),
             ...segments.map((s) => ({
-              feature_segment: { segment: segmentOf.get(idOf(s.feature_segment)!) },
-              enabled: false,
+              feature_segment: { segment: linkOf.get(idOf(s.feature_segment)!)?.segment },
+              enabled,
               feature_state_value: s.feature_state_value,
             })),
           ],
@@ -250,11 +300,11 @@ export class FlagsmithClient {
       }
     } else {
       if (fallback) {
-        await this.request('PATCH', `/environments/${env.api_key}/featurestates/${fallback.id}/`, { enabled: false });
+        await this.request('PATCH', `/environments/${env.api_key}/featurestates/${fallback.id}/`, { enabled });
       }
       for (const s of segments) {
         await this.request('PUT', `/features/featurestates/${s.id}/`, {
-          enabled: false,
+          enabled,
           feature: featureId,
           environment: env.id,
           feature_segment: idOf(s.feature_segment),
@@ -264,10 +314,18 @@ export class FlagsmithClient {
     }
     for (const s of identities) {
       await this.request('PATCH', `/environments/${env.api_key}/identities/${idOf(s.identity)}/featurestates/${s.id}/`, {
-        enabled: false,
+        enabled,
       });
     }
-    return { default: !!fallback, segments: segments.length, identities: identities.length };
+    const segmentLinks = segments.map((s) => linkOf.get(idOf(s.feature_segment)!)).filter((l): l is FeatureSegment => !!l);
+    return {
+      default: !!fallback,
+      segments: segments.length,
+      identities: identities.length,
+      segmentIds: segmentLinks.map((l) => l.segment),
+      segmentNames: segmentLinks.map((l) => l.segment_name ?? `segment ${l.segment}`),
+      identityIds: identities.map((s) => idOf(s.identity)!),
+    };
   }
 
   async setEnabled(env: Environment, state: FeatureState, enabled: boolean): Promise<void> {
@@ -306,7 +364,7 @@ export class FlagsmithClient {
   createFeature(projectId: number, name: string, description?: string): Promise<Feature> {
     return this.request<Feature>('POST', `/projects/${projectId}/features/`, {
       name,
-      description: description ?? 'Created from VS Code with FlagLens',
+      description: description ?? 'Created from VS Code with Flag Responder',
       default_enabled: false,
       initial_value: null,
     });

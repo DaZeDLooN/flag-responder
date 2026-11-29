@@ -5,7 +5,8 @@ import { registerEditorFeatures } from './editor';
 import { startLocalInstance } from './local';
 import { FlagStore, Incident, describe, reasonText } from './store';
 import { readGitInfo, repoRelative } from './gitInfo';
-import { LiveDetail, describeLive, incidentSummary, isLive } from './incident';
+import { LiveDetail, describeLive, incidentSummary, isLive, planText } from './incident';
+import { duration } from './timing';
 import { alertRuleYaml } from './alertRule';
 import { KillResult } from './api';
 import { UsageIndex } from './usage';
@@ -17,7 +18,7 @@ interface FlagArg {
 }
 
 export function activate(context: vscode.ExtensionContext): void {
-  const log = vscode.window.createOutputChannel('FlagLens');
+  const log = vscode.window.createOutputChannel('Flag Responder');
   const store = new FlagStore(context, log);
   const usage = new UsageIndex();
 
@@ -30,7 +31,7 @@ export function activate(context: vscode.ExtensionContext): void {
         incidents.length === 1
           ? `$(flame) ${first.feature.name} unhealthy in ${first.environment!.name}`
           : `$(flame) ${incidents.length} unhealthy flags still on`;
-      status.tooltip = `FlagLens: Feature Health reports problems.\n${incidents
+      status.tooltip = `Flag Responder: Feature Health reports problems.\n${incidents
         .map((i) => `${i.feature.name} in ${i.environment!.name}: ${reasonText(i.event) || 'no reason given'}`)
         .join('\n')}\nClick to review.`;
       status.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
@@ -40,18 +41,18 @@ export function activate(context: vscode.ExtensionContext): void {
       const isProd = /prod/i.test(env.name);
       status.text = `$(flag) ${store.project!.name} · ${env.name}${store.lastError ? ' $(warning)' : ''}`;
       status.tooltip = store.lastError
-        ? `FlagLens: ${store.lastError}`
-        : `FlagLens: ${store.client!.apiUrl}\nClick to switch environment${isProd ? '\nYou are looking at production.' : ''}`;
+        ? `Flag Responder: ${store.lastError}`
+        : `Flag Responder: ${store.client!.apiUrl}\nClick to switch environment${isProd ? '\nYou are looking at production.' : ''}`;
       status.backgroundColor = isProd ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
       status.command = 'flaglens.selectEnvironment';
     } else if (store.reconnecting) {
       status.text = '$(sync~spin) Flagsmith: reconnecting';
-      status.tooltip = `FlagLens is retrying the saved connection.${store.lastError ? `\nLast error: ${store.lastError}` : ''}\nClick to connect again now.`;
+      status.tooltip = `Flag Responder is retrying the saved connection.${store.lastError ? `\nLast error: ${store.lastError}` : ''}\nClick to connect again now.`;
       status.backgroundColor = undefined;
       status.command = 'flaglens.connect';
     } else {
       status.text = '$(flag) Connect Flagsmith';
-      status.tooltip = store.lastError ?? 'Connect FlagLens to a Flagsmith instance';
+      status.tooltip = store.lastError ?? 'Connect Flag Responder to a Flagsmith instance';
       status.backgroundColor = undefined;
       status.command = 'flaglens.connect';
     }
@@ -146,10 +147,10 @@ export function activate(context: vscode.ExtensionContext): void {
       );
       void usage.scanWorkspace();
       void vscode.window.showInformationMessage(
-        `FlagLens connected to ${pick.project.name} (${store.activeEnvironment?.name}) on ${apiUrl}`,
+        `Flag Responder connected to ${pick.project.name} (${store.activeEnvironment?.name}) on ${apiUrl}`,
       );
     } catch (err) {
-      void vscode.window.showErrorMessage(`FlagLens: ${describe(err)}`);
+      void vscode.window.showErrorMessage(`Flag Responder: ${describe(err)}`);
     }
   };
 
@@ -175,7 +176,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const now = await store.toggle(feature, env);
       vscode.window.setStatusBarMessage(`$(check) ${feature.name} is now ${now ? 'on' : 'off'} in ${env.name}`, 4000);
     } catch (err) {
-      void vscode.window.showErrorMessage(`FlagLens could not toggle ${feature.name}: ${describe(err)}`);
+      void vscode.window.showErrorMessage(`Flag Responder could not toggle ${feature.name}: ${describe(err)}`);
     }
   };
 
@@ -207,7 +208,7 @@ export function activate(context: vscode.ExtensionContext): void {
     try {
       live = await store.fetchLiveDetail(feature, env);
     } catch (err) {
-      void vscode.window.showErrorMessage(`FlagLens could not read "${feature.name}" in ${env.name}: ${describe(err)}`);
+      void vscode.window.showErrorMessage(`Flag Responder could not read "${feature.name}" in ${env.name}: ${describe(err)}`);
       return;
     }
     if (!isLive(live)) {
@@ -250,14 +251,90 @@ export function activate(context: vscode.ExtensionContext): void {
         done = `"${feature.name}" is off for everyone in ${env.name} (${killed(result)}).`;
       }
       const choice = await vscode.window.showInformationMessage(
-        `${done} Feature Health clears once the alert resolves.`,
+        answer === defaultOnly
+          ? `${done} Feature Health clears once the alert resolves.`
+          : `${done} When the alert clears, Flag Responder offers to turn exactly these back on.`,
         'Copy incident summary',
       );
       if (choice) {
         await copyIncidentSummary({ key: feature.name, environmentKey: env.api_key });
       }
     } catch (err) {
-      void vscode.window.showErrorMessage(`FlagLens could not turn off ${feature.name}: ${describe(err)}`);
+      void vscode.window.showErrorMessage(`Flag Responder could not turn off ${feature.name}: ${describe(err)}`);
+    }
+  };
+
+  /**
+   * The other half of the kill switch: once the incident is over, turn back on exactly what it
+   * turned off (the default, the same segment overrides, the same identity overrides), so nobody
+   * has to remember which overrides were on before.
+   */
+  const restoreAfterIncident = async (arg: unknown) => {
+    const feature = resolveFeature(arg);
+    const env = resolveEnv(arg);
+    if (!feature || !env) {
+      return;
+    }
+    const plan = store.restorePlan(feature, env);
+    if (!plan) {
+      void vscode.window.showInformationMessage(`There is nothing to turn back on for "${feature.name}" in ${env.name}.`);
+      return;
+    }
+    const health = store.latestHealth(feature, env);
+    const status =
+      health?.type === 'UNHEALTHY'
+        ? 'Careful: Feature Health still reports it unhealthy.'
+        : health
+          ? `Feature Health has reported it healthy since ${health.created_at.slice(11, 16)} UTC.`
+          : 'Feature Health has no report for it.';
+    const restore = `Turn back on in ${env.name}`;
+    const keepOff = 'Keep it off';
+    const answer = await vscode.window.showWarningMessage(
+      `Turn "${feature.name}" back on in ${env.name}?`,
+      {
+        modal: true,
+        detail:
+          `${status}\n\nThe kill switch turned it off ${duration(Date.now() - Date.parse(plan.at))} ago for ${planText(plan)}. ` +
+          'This turns exactly those back on and leaves everything else as it is.',
+      },
+      restore,
+      keepOff,
+    );
+    if (answer === keepOff) {
+      await store.dropRestorePlan(feature, env);
+      void vscode.window.showInformationMessage(`"${feature.name}" stays off in ${env.name}. Flag Responder will not offer to restore it again.`);
+      return;
+    }
+    if (answer !== restore) {
+      return;
+    }
+    try {
+      const result = await store.restoreAfterIncident(feature, env);
+      void vscode.window.showInformationMessage(
+        result.default || result.segments || result.identities
+          ? `"${feature.name}" is back on in ${env.name} for ${planText(result)}, as it was before the incident.`
+          : `Nothing needed turning back on: "${feature.name}" was already back on in ${env.name}.`,
+      );
+    } catch (err) {
+      void vscode.window.showErrorMessage(`Flag Responder could not restore ${feature.name}: ${describe(err)}`);
+    }
+  };
+
+  /** When an alert clears for a flag the kill switch turned off, offer to put it back. */
+  const onRecovered = async ({ feature, environment }: Incident) => {
+    const plan = environment ? store.restorePlan(feature, environment) : undefined;
+    if (!environment || !plan) {
+      return;
+    }
+    const choice = await vscode.window.showInformationMessage(
+      `Flagsmith Feature Health: "${feature.name}" is healthy again in ${environment.name}. The kill switch turned it off for ${planText(plan)}.`,
+      'Turn those back on…',
+      'Keep it off',
+    );
+    if (choice === 'Turn those back on…') {
+      await restoreAfterIncident({ key: feature.name, environmentKey: environment.api_key });
+    } else if (choice === 'Keep it off') {
+      await store.dropRestorePlan(feature, environment);
     }
   };
 
@@ -427,7 +504,7 @@ export function activate(context: vscode.ExtensionContext): void {
         `Alert rule for "${feature.name}" in ${env.name} copied and opened. Replace the example query, then add the rule to Prometheus and the receiver to Alertmanager.`,
       );
     } catch (err) {
-      void vscode.window.showErrorMessage(`FlagLens could not prepare the alert rule: ${describe(err)}`);
+      void vscode.window.showErrorMessage(`Flag Responder could not prepare the alert rule: ${describe(err)}`);
     }
   };
 
@@ -448,7 +525,7 @@ export function activate(context: vscode.ExtensionContext): void {
         `Created "${key}" in ${store.project!.name}. It starts off in every environment.`,
       );
     } catch (err) {
-      void vscode.window.showErrorMessage(`FlagLens could not create ${key}: ${describe(err)}`);
+      void vscode.window.showErrorMessage(`Flag Responder could not create ${key}: ${describe(err)}`);
     }
   };
 
@@ -481,7 +558,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('flaglens.connect', connect),
     vscode.commands.registerCommand('flaglens.disconnect', async () => {
       await store.disconnect();
-      void vscode.window.showInformationMessage('FlagLens disconnected and the API key was removed.');
+      void vscode.window.showInformationMessage('Flag Responder disconnected and the API key was removed.');
     }),
     vscode.commands.registerCommand('flaglens.selectEnvironment', selectEnvironment),
     vscode.commands.registerCommand('flaglens.refresh', async () => {
@@ -493,7 +570,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('flaglens.showIncidents', showIncidents),
     vscode.commands.registerCommand('flaglens.copyIncidentSummary', copyIncidentSummary),
     vscode.commands.registerCommand('flaglens.copyAlertRule', copyAlertRule),
+    vscode.commands.registerCommand('flaglens.restoreAfterIncident', restoreAfterIncident),
     store.onIncident((i) => void onIncident(i)),
+    store.onRecovered((i) => void onRecovered(i)),
     vscode.commands.registerCommand('flaglens.openInDashboard', (arg: unknown) => {
       const feature = resolveFeature(arg);
       const url = feature ? store.featureUrl(feature) : store.dashboardUrl;

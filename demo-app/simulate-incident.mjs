@@ -13,7 +13,7 @@
 const base = (process.env.FLAGSMITH_URL ?? 'http://localhost:8000').replace(/\/+$/, '');
 const key = process.env.FLAGSMITH_API_KEY;
 const [status = 'unhealthy', feature = 'new_checkout', environment = 'Production'] = process.argv.slice(2);
-const projectName = process.env.FLAGSMITH_PROJECT ?? 'FlagLens Demo';
+const projectName = process.env.FLAGSMITH_PROJECT ?? 'Flag Responder Demo';
 
 if (!key) {
   console.error('Set FLAGSMITH_API_KEY to an organisation API key first.');
@@ -73,4 +73,4 @@ const res = await fetch(provider.webhook_url, {
 if (!res.ok) {
   throw new Error(`Webhook returned ${res.status}: ${(await res.text()).slice(0, 300)}`);
 }
-console.log(`Sent: ${feature} is ${status} in ${environment}. FlagLens picks it up on its next refresh.`);
+console.log(`Sent: ${feature} is ${status} in ${environment}. Flag Responder picks it up on its next refresh.`);

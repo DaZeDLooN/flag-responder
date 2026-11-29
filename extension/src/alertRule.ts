@@ -22,8 +22,8 @@ function q(value: string): string {
 }
 
 export function alertRuleYaml({ flag, environment, webhookUrl }: AlertRuleInput): string {
-  return `# FlagLens: alerting for the Flagsmith flag ${q(flag)} in ${q(environment)}.
-# When this alert fires, Flagsmith marks the flag unhealthy (Feature Health) and FlagLens
+  return `# Flag Responder: alerting for the Flagsmith flag ${q(flag)} in ${q(environment)}.
+# When this alert fires, Flagsmith marks the flag unhealthy (Feature Health) and Flag Responder
 # shows it on the line that checks the flag. Keep the webhook URL secret.
 
 # 1. Prometheus alerting rule: add it to your rules file.

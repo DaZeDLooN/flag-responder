@@ -1,8 +1,8 @@
-// One-command setup for the FlagLens demo on a fresh self-hosted Flagsmith.
-// Creates the admin account (or logs in), an organisation, the "FlagLens Demo" project with
+// One-command setup for the Flag Responder demo on a fresh self-hosted Flagsmith.
+// Creates the admin account (or logs in), an organisation, the "Flag Responder Demo" project with
 // Development and Production environments and an organisation API key, then seeds the demo flags.
 //
-// Usage, from demo-app, after `docker compose -p flaglens up -d` in ../self-hosted:
+// Usage, from demo-app, after `docker compose -p flag-responder up -d` in ../self-hosted:
 //   node setup.mjs
 // Optional settings: FLAGSMITH_URL (default http://localhost:8000),
 // FLAGSMITH_ADMIN_EMAIL (default admin@example.com) and FLAGSMITH_ADMIN_PASSWORD
@@ -16,8 +16,8 @@ import { fileURLToPath } from 'node:url';
 const base = (process.env.FLAGSMITH_URL ?? 'http://localhost:8000').replace(/\/+$/, '');
 const email = process.env.FLAGSMITH_ADMIN_EMAIL ?? 'admin@example.com';
 const password = process.env.FLAGSMITH_ADMIN_PASSWORD ?? `Fl-${randomBytes(12).toString('base64url')}`;
-const projectName = process.argv[2] ?? 'FlagLens Demo';
-const organisationName = 'FlagLens Demo';
+const projectName = process.argv[2] ?? 'Flag Responder Demo';
+const organisationName = 'Flag Responder Demo';
 const here = dirname(fileURLToPath(import.meta.url));
 
 async function api(method, path, body, auth) {
@@ -53,7 +53,7 @@ async function waitForFlagsmith() {
     process.stdout.write('.');
     await new Promise((r) => setTimeout(r, 2000));
   }
-  throw new Error(`Flagsmith is not answering at ${base}. Run "docker compose -p flaglens up -d" in ../self-hosted first.`);
+  throw new Error(`Flagsmith is not answering at ${base}. Run "docker compose -p flag-responder up -d" in ../self-hosted first.`);
 }
 
 /** Signs up the admin account, or logs in when FLAGSMITH_ADMIN_PASSWORD is set for an existing one. */
@@ -63,7 +63,7 @@ async function signIn() {
       email,
       password,
       re_password: password,
-      first_name: 'FlagLens',
+      first_name: 'Flag Responder',
       last_name: 'Demo',
     });
     console.log(`Created the account ${email}.`);
@@ -109,7 +109,7 @@ async function main() {
   const { key } = await api(
     'POST',
     `/organisations/${organisation.id}/master-api-keys/`,
-    { name: `FlagLens demo ${new Date().toISOString().slice(0, 10)}`, is_admin: true },
+    { name: `Flag Responder demo ${new Date().toISOString().slice(0, 10)}`, is_admin: true },
     token,
   );
   console.log('Created an organisation API key.\n');
@@ -123,14 +123,14 @@ async function main() {
   }
 
   console.log(`
-FlagLens demo is ready.
+Flag Responder demo is ready.
 
   Dashboard  ${base}   (log in as ${email}, password ${password})
   API key    ${key}
 
 Next:
-  1. Install FlagLens and open this demo-app folder in VS Code.
-  2. Run "FlagLens: Connect to Flagsmith", keep ${base} and paste the API key.
+  1. Install Flag Responder and open this demo-app folder in VS Code.
+  2. Run "Flag Responder: Connect to Flagsmith", keep ${base} and paste the API key.
   3. For the incident demo, put the key in your shell, then run: node simulate-incident.mjs unhealthy
        macOS/Linux:       export FLAGSMITH_API_KEY=${key}
        Windows PowerShell: $env:FLAGSMITH_API_KEY="${key}"

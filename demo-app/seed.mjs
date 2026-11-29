@@ -1,11 +1,11 @@
 // Seeds a Flagsmith project with the flags the demo app uses.
 // Usage (PowerShell):
-//   $env:FLAGSMITH_URL="http://localhost:8000"; $env:FLAGSMITH_API_KEY="<organisation API key>"; node seed.mjs "FlagLens Demo"
+//   $env:FLAGSMITH_URL="http://localhost:8000"; $env:FLAGSMITH_API_KEY="<organisation API key>"; node seed.mjs "Flag Responder Demo"
 // Safe to run more than once: existing flags and tags are reused.
 
 const base = (process.env.FLAGSMITH_URL ?? 'http://localhost:8000').replace(/\/+$/, '') + '/api/v1';
 const key = process.env.FLAGSMITH_API_KEY;
-const projectName = process.argv[2] ?? 'FlagLens Demo';
+const projectName = process.argv[2] ?? 'Flag Responder Demo';
 if (!key) {
   console.error('Set FLAGSMITH_API_KEY to an organisation API key first.');
   process.exit(1);
@@ -115,4 +115,4 @@ if (production && checkout) {
     }
   }
 }
-console.log('Done. Open the demo-app folder in VS Code with FlagLens.');
+console.log('Done. Open the demo-app folder in VS Code with Flag Responder.');

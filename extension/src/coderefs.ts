@@ -15,7 +15,7 @@ export interface CodeReference {
  */
 export async function publishCodeReferences(store: FlagStore, usage: UsageIndex): Promise<void> {
   if (!store.connected || !store.client || !store.project) {
-    void vscode.window.showWarningMessage('Connect FlagLens to Flagsmith first.');
+    void vscode.window.showWarningMessage('Connect Flag Responder to Flagsmith first.');
     return;
   }
   const folder = vscode.workspace.workspaceFolders?.[0];
@@ -79,6 +79,6 @@ export async function publishCodeReferences(store: FlagStore, usage: UsageIndex)
       );
     }
   } catch (err) {
-    void vscode.window.showErrorMessage(`FlagLens could not publish code references: ${describe(err)}`);
+    void vscode.window.showErrorMessage(`Flag Responder could not publish code references: ${describe(err)}`);
   }
 }

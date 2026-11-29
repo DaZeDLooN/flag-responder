@@ -1,10 +1,10 @@
-# Minimal self-hosted Flagsmith for local development with FlagLens.
+# Minimal self-hosted Flagsmith for local development with Flag Responder.
 # Runs Postgres, the Flagsmith API + dashboard (port 8000) and the task processor.
 # Experimentation services (Kafka, ClickHouse, ingestion) are intentionally left out
 # to keep the stack light; see https://docs.flagsmith.com/deployment/hosting/docker
 # for the full upstream file.
 #
-#   docker compose -p flaglens up -d
+#   docker compose -p flag-responder up -d
 #   open http://localhost:8000 and sign up (the first user creates the organisation)
 #
 # Secrets come from a .env file next to this one (see .env.example). The defaults below

@@ -1,13 +1,13 @@
 {
-  "name": "flaglens",
-  "displayName": "FlagLens for Flagsmith",
-  "description": "See, audit and toggle your self-hosted Flagsmith flags without leaving VS Code. Community extension.",
-  "version": "0.5.0",
+  "name": "flag-responder",
+  "displayName": "Flag Responder for Flagsmith",
+  "description": "Handle Flagsmith incidents in VS Code: alerts on the line that reads the flag, a kill switch that covers every override, and a restore once the alert clears. Built for self-hosted Flagsmith.",
+  "version": "0.6.0",
   "publisher": "lionelserrao",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/lionelserrao/flaglens"
+    "url": "https://github.com/DaZeDLooN/flag-responder"
   },
   "engines": {
     "vscode": "^1.90.0"
@@ -21,7 +21,10 @@
     "feature flags",
     "feature toggles",
     "self-hosted",
-    "remote config"
+    "remote config",
+    "incident response",
+    "feature health",
+    "kill switch"
   ],
   "icon": "media/icon.png",
   "activationEvents": [
@@ -33,88 +36,94 @@
       {
         "command": "flaglens.connect",
         "title": "Connect to Flagsmith",
-        "category": "FlagLens",
+        "category": "Flag Responder",
         "icon": "$(plug)"
       },
       {
         "command": "flaglens.disconnect",
         "title": "Disconnect and forget API key",
-        "category": "FlagLens"
+        "category": "Flag Responder"
       },
       {
         "command": "flaglens.selectEnvironment",
         "title": "Switch environment",
-        "category": "FlagLens",
+        "category": "Flag Responder",
         "icon": "$(server-environment)"
       },
       {
         "command": "flaglens.refresh",
         "title": "Refresh flags and rescan workspace",
-        "category": "FlagLens",
+        "category": "Flag Responder",
         "icon": "$(refresh)"
       },
       {
         "command": "flaglens.toggle",
         "title": "Toggle flag",
-        "category": "FlagLens",
+        "category": "Flag Responder",
         "icon": "$(debug-restart)"
       },
       {
         "command": "flaglens.killSwitch",
         "title": "Turn off unhealthy flag",
-        "category": "FlagLens",
+        "category": "Flag Responder",
         "icon": "$(debug-stop)"
       },
       {
         "command": "flaglens.showIncidents",
         "title": "Show unhealthy flags",
-        "category": "FlagLens",
+        "category": "Flag Responder",
         "icon": "$(flame)"
       },
       {
         "command": "flaglens.copyAlertRule",
         "title": "Create a Prometheus alert rule for a flag",
-        "category": "FlagLens",
+        "category": "Flag Responder",
         "icon": "$(bell)"
+      },
+      {
+        "command": "flaglens.restoreAfterIncident",
+        "title": "Turn back on what the kill switch turned off",
+        "category": "Flag Responder",
+        "icon": "$(debug-restart)"
       },
       {
         "command": "flaglens.copyIncidentSummary",
         "title": "Copy incident summary",
-        "category": "FlagLens",
+        "category": "Flag Responder",
         "icon": "$(copy)"
       },
       {
         "command": "flaglens.createFlag",
         "title": "Create flag in Flagsmith",
-        "category": "FlagLens",
+        "category": "Flag Responder",
         "icon": "$(add)"
       },
       {
         "command": "flaglens.openInDashboard",
         "title": "Open in Flagsmith dashboard",
-        "category": "FlagLens",
+        "category": "Flag Responder",
         "icon": "$(link-external)"
       },
       {
         "command": "flaglens.copyKey",
         "title": "Copy flag key",
-        "category": "FlagLens"
+        "category": "Flag Responder"
       },
       {
         "command": "flaglens.scanWorkspace",
         "title": "Scan workspace for flag references",
-        "category": "FlagLens"
+        "category": "Flag Responder"
       },
       {
         "command": "flaglens.publishCodeReferences",
         "title": "Publish code references to Flagsmith",
-        "category": "FlagLens",
+        "category": "Flag Responder",
         "icon": "$(cloud-upload)"
       },
       {
         "command": "flaglens.startLocal",
         "title": "Start a local self-hosted Flagsmith (Docker)",
-        "category": "FlagLens",
+        "category": "Flag Responder",
         "icon": "$(vm-running)"
       }
     ],
@@ -122,7 +131,7 @@
       "activitybar": [
         {
           "id": "flaglens",
-          "title": "FlagLens",
+          "title": "Flag Responder",
           "icon": "media/flag.svg"
         }
       ]
@@ -142,12 +151,12 @@
     "viewsWelcome": [
       {
         "view": "flaglens.flags",
-        "contents": "Connect FlagLens to any Flagsmith instance: self-hosted, private cloud or SaaS.\n[Connect to Flagsmith](command:flaglens.connect)\nNo instance yet? Run one on this machine with Docker.\n[Start local Flagsmith](command:flaglens.startLocal)",
+        "contents": "Connect Flag Responder to any Flagsmith instance: self-hosted, private cloud or SaaS.\n[Connect to Flagsmith](command:flaglens.connect)\nNo instance yet? Run one on this machine with Docker.\n[Start local Flagsmith](command:flaglens.startLocal)",
         "when": "!flaglens.connected"
       },
       {
         "view": "flaglens.audit",
-        "contents": "Once connected, FlagLens compares the flags your code reads with the flags that exist in Flagsmith.",
+        "contents": "Once connected, Flag Responder compares the flags your code reads with the flags that exist in Flagsmith.",
         "when": "!flaglens.connected"
       }
     ],
@@ -243,11 +252,15 @@
         {
           "command": "flaglens.copyAlertRule",
           "when": "flaglens.connected"
+        },
+        {
+          "command": "flaglens.restoreAfterIncident",
+          "when": "false"
         }
       ]
     },
     "configuration": {
-      "title": "FlagLens",
+      "title": "Flag Responder",
       "properties": {
         "flaglens.pollSeconds": {
           "type": "number",
@@ -301,6 +314,6 @@
     "typescript": "^5.6.0"
   },
   "bin": {
-    "flaglens": "./out/cli.js"
+    "flag-responder": "./out/cli.js"
   }
 }
