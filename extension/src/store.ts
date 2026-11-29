@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import {
   ApiError,
   Environment,
+  Experiment,
+  ExperimentResults,
   Feature,
   FeatureHealthEvent,
   FeatureState,
@@ -11,6 +13,7 @@ import {
   Project,
   Tag,
   dashboardBase,
+  idOf,
 } from './api';
 import { LiveDetail, isLive, liveDetailFrom } from './incident';
 import { changeVsAlert } from './timing';
@@ -47,6 +50,10 @@ export class FlagStore implements vscode.Disposable {
   overrideCounts = new Map<string, Map<number, OverrideCounts>>();
   /** "envKey:featureId" -> who still gets an unhealthy flag (fetched only for open alerts) */
   liveDetails = new Map<string, LiveDetail>();
+  /** environment api_key -> experiments that are running or paused (Flagsmith Experimentation) */
+  experiments = new Map<string, Experiment[]>();
+  /** "envKey:experimentId" -> latest computed results */
+  experimentResults = new Map<string, ExperimentResults>();
   lastRefreshed?: Date;
   lastError?: string;
 
@@ -237,6 +244,7 @@ export class FlagStore implements vscode.Disposable {
       }
       this.states = new Map(stateEntries);
       this.overrideCounts = new Map(countEntries);
+      await this.loadExperiments(client, envs);
       const latest = new Map<string, FeatureHealthEvent>();
       for (const e of events) {
         const k = `${e.feature}:${e.environment ?? '*'}`;
@@ -310,7 +318,58 @@ export class FlagStore implements vscode.Disposable {
       client.listAllStates(env.id, featureId),
       client.listFeatureSegments(env.id, featureId),
     ]);
-    return liveDetailFrom(states, links);
+    const detail = liveDetailFrom(states, links);
+    return { ...detail, segments: detail.segments.map((n) => this.segmentLabel(env, n)) };
+  }
+
+  /**
+   * Running and paused A/B tests per environment, with their latest results. Skipped quietly when
+   * the instance has Experimentation switched off (the API answers 403).
+   */
+  private async loadExperiments(client: FlagsmithClient, envs: Environment[]): Promise<void> {
+    const experiments = new Map<string, Experiment[]>();
+    const results = new Map<string, ExperimentResults>();
+    await Promise.all(
+      envs.map(async (env) => {
+        let list: Experiment[];
+        try {
+          list = (await client.listExperiments(env)).filter((x) => x.status === 'running' || x.status === 'paused');
+        } catch {
+          return;
+        }
+        experiments.set(env.api_key, list);
+        await Promise.all(
+          list.map(async (x) => {
+            const r = await client.experimentResults(env, x.id).catch(() => undefined);
+            if (r) {
+              results.set(`${env.api_key}:${x.id}`, r);
+            }
+          }),
+        );
+      }),
+    );
+    this.experiments = experiments;
+    this.experimentResults = results;
+  }
+
+  /** The running (or else paused) A/B test on this flag in this environment. */
+  experimentFor(feature: Feature, env: Environment): Experiment | undefined {
+    const list = (this.experiments.get(env.api_key) ?? []).filter((x) => idOf(x.feature) === feature.id);
+    return list.find((x) => x.status === 'running') ?? list[0];
+  }
+
+  resultsFor(env: Environment, experiment: Experiment): ExperimentResults | undefined {
+    return this.experimentResults.get(`${env.api_key}:${experiment.id}`);
+  }
+
+  /** Experiments serve their split through a hidden segment called "experiment-<id>-rollout". */
+  segmentLabel(env: Environment, name: string): string {
+    const m = /^experiment-(\d+)-rollout$/.exec(name);
+    if (!m) {
+      return name;
+    }
+    const exp = (this.experiments.get(env.api_key) ?? []).find((x) => x.id === Number(m[1]));
+    return exp ? `A/B test "${exp.name}"` : `A/B test ${m[1]}`;
   }
 
   /** Asks Flagsmith now who gets the flag in this environment (default and every override). */
@@ -409,10 +468,19 @@ export class FlagStore implements vscode.Disposable {
     if (!plan) {
       throw new Error(`Nothing to restore for ${feature.name} in ${env.name}`);
     }
-    const result = await this.client.restore(env, feature.id, plan);
+    const raw = await this.client.restore(env, feature.id, plan);
+    let resumed: KillResult['pausedExperiment'];
+    if (plan.pausedExperiment) {
+      try {
+        await this.client.startExperiment(env, plan.pausedExperiment.id);
+        resumed = plan.pausedExperiment;
+      } catch (err) {
+        this.log.appendLine(`[${new Date().toISOString()}] Could not resume experiment ${plan.pausedExperiment.id}: ${describe(err)}`);
+      }
+    }
     await this.saveRestorePlan(feature, env, undefined);
     await this.refresh();
-    return result;
+    return { ...raw, segmentNames: raw.segmentNames.map((n) => this.segmentLabel(env, n)), pausedExperiment: resumed };
   }
 
   /** Unhealthy flags that are still switched on where the alert fired: the ones that hurt users now. */
@@ -456,8 +524,20 @@ export class FlagStore implements vscode.Disposable {
     if (!this.client) {
       throw new Error('Not connected');
     }
-    const result = await this.client.turnOffEverywhere(env, feature.id);
-    if (result.default || result.segments || result.identities) {
+    // Pause a running A/B test first, so the broken period stays out of its results.
+    const experiment = this.experimentFor(feature, env);
+    let pausedExperiment: KillResult['pausedExperiment'];
+    if (experiment?.status === 'running') {
+      try {
+        await this.client.pauseExperiment(env, experiment.id);
+        pausedExperiment = { id: experiment.id, name: experiment.name };
+      } catch (err) {
+        this.log.appendLine(`[${new Date().toISOString()}] Could not pause experiment ${experiment.id}: ${describe(err)}`);
+      }
+    }
+    const raw = await this.client.turnOffEverywhere(env, feature.id);
+    const result: KillResult = { ...raw, segmentNames: raw.segmentNames.map((n) => this.segmentLabel(env, n)), pausedExperiment };
+    if (result.default || result.segments || result.identities || pausedExperiment) {
       await this.saveRestorePlan(feature, env, { ...result, at: new Date().toISOString() });
     }
     await this.refresh();

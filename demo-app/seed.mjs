@@ -115,4 +115,112 @@ if (production && checkout) {
     }
   }
 }
+// An A/B test on the same flag: half of Production shoppers are in "One-page checkout", split
+// between the classic checkout (control) and the one-page checkout (variant "one_page").
+// Needs Flagsmith Experimentation, which ../self-hosted/docker-compose.yml switches on.
+if (production && checkout) {
+  try {
+    await seedExperiment(production, checkout);
+  } catch (err) {
+    console.log(`Skipped the A/B test (${err.message.slice(0, 120)}). Is EXPERIMENTATION_ENABLED set?`);
+  }
+}
+
+async function seedExperiment(env, feature) {
+  const options = await list(`/projects/${project.id}/features/${feature.id}/mv-options/`);
+  let variant = options.find((o) => o.key === 'one_page' || o.string_value === 'one_page');
+  if (!variant) {
+    variant = await api('POST', `/projects/${project.id}/features/${feature.id}/mv-options/`, {
+      feature: feature.id,
+      type: 'unicode',
+      string_value: 'one_page',
+      default_percentage_allocation: 0,
+      key: 'one_page',
+    });
+  } else if (variant.key !== 'one_page') {
+    // Exposures carry the variant's key, so it needs one.
+    variant = await api('PUT', `/projects/${project.id}/features/${feature.id}/mv-options/${variant.id}/`, { ...variant, feature: feature.id, key: 'one_page' });
+  }
+  // Experiment events are stored in Flagsmith's own Postgres.
+  const warehouses = await api('GET', `/environments/${env.api_key}/warehouse-connections/`);
+  if (!(Array.isArray(warehouses) ? warehouses : warehouses.results ?? []).length) {
+    await api('POST', `/environments/${env.api_key}/warehouse-connections/`, {
+      warehouse_type: 'postgres',
+      name: 'Flagsmith database',
+      config: { source: 'flagsmith_database' },
+    });
+  }
+  let metric = (await list(`/environments/${env.api_key}/experiment-metrics/?page_size=999`)).find((m) => m.definition?.event === 'purchase');
+  if (!metric) {
+    metric = await api('POST', `/environments/${env.api_key}/experiment-metrics/`, {
+      name: 'Purchases',
+      description: 'Shoppers who completed a purchase',
+      aggregation: 'occurrence',
+      direction: 'up',
+      definition: { version: 1, event: 'purchase' },
+    });
+  }
+  const experiments = await list(`/environments/${env.api_key}/experiments/?page_size=100`);
+  let experiment = experiments.find((x) => (x.feature?.id ?? x.feature) === feature.id && x.status !== 'completed');
+  if (!experiment) {
+    experiment = await api('POST', `/environments/${env.api_key}/experiments/`, {
+      feature: feature.id,
+      name: 'One-page checkout',
+      hypothesis: 'A one-page checkout lifts purchases',
+      metrics: [{ metric: metric.id, expected_direction: 'increase' }],
+      experiment_rollout: {
+        enabled: true,
+        rollout_percentage: 50,
+        feature_state_value: { type: 'string', value: 'classic' },
+        multivariate_feature_state_values: [{ multivariate_feature_option: variant.id, percentage_allocation: 50 }],
+      },
+    });
+    console.log('created A/B test "One-page checkout" (50% of Production shoppers, classic vs one_page)');
+  }
+  if (experiment.status !== 'running') {
+    await api('POST', `/environments/${env.api_key}/experiments/${experiment.id}/start/`);
+    console.log('A/B test "One-page checkout" is running');
+  }
+  const current = await api('GET', `/environments/${env.api_key}/experiments/${experiment.id}/results/`);
+  if (!current.results?.payload) {
+    await simulateShoppers(env, experiment.id);
+  }
+}
+
+// Plays the storefront: asks Flagsmith which checkout each shopper gets, then records what the
+// SDK would (a $flag_exposure, and a purchase for some shoppers) through Flagsmith's events API.
+// The one-page checkout converts a little better, so the test has a leader.
+async function simulateShoppers(env, experimentId) {
+  const root = base.replace(/\/api\/v1$/, '');
+  const events = [];
+  for (let i = 1; i <= 300; i++) {
+    const identifier = `shopper-${i}`;
+    const res = await fetch(`${base}/identities/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Environment-Key': env.api_key },
+      body: JSON.stringify({ identifier, traits: [], transient: true }),
+    });
+    const flag = (await res.json()).flags?.find((f) => f.feature.name === 'new_checkout');
+    if (!flag?.metadata?.experiment?.in_experiment || !flag.variant) {
+      continue;
+    }
+    const now = Date.now();
+    events.push({ event: '$flag_exposure', feature_name: 'new_checkout', identifier, value: flag.variant, traits: null, metadata: { experiment_id: experimentId }, timestamp: now });
+    if (Math.random() < (flag.variant === 'one_page' ? 0.34 : 0.22)) {
+      events.push({ event: 'purchase', feature_name: null, identifier, value: null, traits: null, metadata: {}, timestamp: now + 1000 });
+    }
+  }
+  const res = await fetch(`${root}/api/v1/events`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-environment-key': env.api_key },
+    body: JSON.stringify({ events }),
+  });
+  if (!res.ok) {
+    throw new Error(`events API returned ${res.status}`);
+  }
+  await api('POST', `/environments/${env.api_key}/experiments/${experimentId}/exposures/refresh/`);
+  await api('POST', `/environments/${env.api_key}/experiments/${experimentId}/results/refresh/`);
+  console.log(`sent ${events.length} shopper events; results appear in Flag Responder within a minute`);
+}
+
 console.log('Done. Open the demo-app folder in VS Code with Flag Responder.');

@@ -4,7 +4,7 @@ import { FlagStore, reasonText } from './store';
 import { UsageIndex, referencesIn } from './usage';
 import { formatValue } from './views';
 import { codeSpan, escapeMarkdown as esc, safeHttpUrl } from './markdown';
-import { OverrideCounts } from './api';
+import { OverrideCounts, leadingVariant } from './api';
 import { describeLive, isLive, planText } from './incident';
 import { duration } from './timing';
 
@@ -111,6 +111,18 @@ export class FlagCodeLens implements vscode.CodeLensProvider {
           }),
         );
       }
+      const active = this.store.activeEnvironment;
+      const experiment = active ? this.store.experimentFor(feature, active) : undefined;
+      if (active && experiment) {
+        const lead = leadingVariant(this.store.resultsFor(active, experiment));
+        lenses.push(
+          new vscode.CodeLens(range, {
+            title: `$(beaker) A/B test "${experiment.name}" ${experiment.status} in ${active.name} · ${lead ? lead.text : 'no results yet'}`,
+            command: 'flaglens.openInDashboard',
+            arguments: [{ key: ref.key, environmentKey: active.api_key }],
+          }),
+        );
+      }
     }
     return lenses;
   }
@@ -140,6 +152,7 @@ export class FlagHover implements vscode.HoverProvider {
         'flaglens.copyIncidentSummary',
         'flaglens.copyAlertRule',
         'flaglens.restoreAfterIncident',
+        'flaglens.checkUser',
       ],
     };
     md.supportHtml = false;
@@ -201,6 +214,34 @@ export class FlagHover implements vscode.HoverProvider {
         `$(history) **Kill switch** turned it off in ${esc(env.name)} ${esc(duration(Date.now() - Date.parse(plan.at)))} ago for ${esc(planText(plan))} · [$(debug-restart) Turn those back on](command:flaglens.restoreAfterIncident?${args})\n\n`,
       );
     }
+    for (const env of this.store.environments) {
+      const x = this.store.experimentFor(feature, env);
+      if (!x) {
+        continue;
+      }
+      const rollout = x.experiment_rollout;
+      const variantShare = (rollout?.multivariate_feature_state_values ?? []).reduce((n, v) => n + v.percentage_allocation, 0);
+      const split = rollout ? ` · ${rollout.rollout_percentage}% of users, ${100 - variantShare}% control / ${variantShare}% variant` : '';
+      md.appendMarkdown(`$(beaker) **A/B test "${esc(x.name)}"** in ${esc(env.name)}: ${esc(x.status)}${split}\n\n`);
+      const metric = this.store.resultsFor(env, x)?.metrics[0];
+      const metricName = x.metrics?.find((m) => m.metric === metric?.metric_id)?.metric_name ?? 'primary metric';
+      if (metric) {
+        for (const [variant, totals] of Object.entries(metric.variants)) {
+          const inf = metric.inference[variant];
+          const rate = totals.n ? `${Math.round((totals.sum / totals.n) * 1000) / 10}%` : '—';
+          md.appendMarkdown(
+            `- ${codeSpan(variant)}: ${totals.n} users, ${esc(metricName)} ${rate}` +
+              (inf
+                ? `, lift ${inf.lift >= 0 ? '+' : ''}${Math.round(inf.lift * 100)}% (95% interval ${Math.round(inf.ci_low * 100)}% to ${Math.round(inf.ci_high * 100)}%), ${Math.round(inf.chance_to_win * 100)}% chance to win`
+                : '') +
+              '\n',
+          );
+        }
+        md.appendMarkdown('\n');
+      } else {
+        md.appendMarkdown('No results yet.\n\n');
+      }
+    }
     if (feature.description) {
       md.appendMarkdown(`${esc(feature.description)}\n\n`);
     }
@@ -221,7 +262,7 @@ export class FlagHover implements vscode.HoverProvider {
     if (link) {
       const ruleArgs = encodeURIComponent(JSON.stringify([{ key: feature.name }]));
       md.appendMarkdown(
-        `[$(link-external) Open in Flagsmith](${link}) · [$(bell) Alert rule](command:flaglens.copyAlertRule?${ruleArgs}) · served by ${codeSpan(instance)}`,
+        `[$(link-external) Open in Flagsmith](${link}) · [$(person) Check a user](command:flaglens.checkUser?${ruleArgs}) · [$(bell) Alert rule](command:flaglens.copyAlertRule?${ruleArgs}) · served by ${codeSpan(instance)}`,
       );
     }
     return new vscode.Hover(md, ref.range);

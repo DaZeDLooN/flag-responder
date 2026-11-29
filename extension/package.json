@@ -2,7 +2,7 @@
   "name": "flag-responder",
   "displayName": "Flag Responder for Flagsmith",
   "description": "Handle Flagsmith incidents in VS Code: alerts on the line that reads the flag, a kill switch that covers every override, and a restore once the alert clears. Built for self-hosted Flagsmith.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "lionelserrao",
   "license": "MIT",
   "repository": {
@@ -79,6 +79,12 @@
         "title": "Create a Prometheus alert rule for a flag",
         "category": "Flag Responder",
         "icon": "$(bell)"
+      },
+      {
+        "command": "flaglens.checkUser",
+        "title": "Check which value a user gets (ask Flagsmith)",
+        "category": "Flag Responder",
+        "icon": "$(person)"
       },
       {
         "command": "flaglens.restoreAfterIncident",
@@ -215,6 +221,11 @@
           "group": "1_flag"
         },
         {
+          "command": "flaglens.checkUser",
+          "when": "viewItem == flag",
+          "group": "1_flag"
+        },
+        {
           "command": "flaglens.createFlag",
           "when": "viewItem == missingKey",
           "group": "inline"
@@ -256,6 +267,10 @@
         {
           "command": "flaglens.restoreAfterIncident",
           "when": "false"
+        },
+        {
+          "command": "flaglens.checkUser",
+          "when": "flaglens.connected"
         }
       ]
     },

@@ -31,6 +31,8 @@ export interface IncidentFacts {
   alertLinks: { title: string; url: string }[];
   live?: LiveDetail;
   changeTiming?: string;
+  /** e.g. 'A/B test "One-page checkout" (paused; one_page +48%, 93% chance to win before the incident)' */
+  experiment?: string;
   references: { path: string; line: number; url?: string }[];
   dashboardUrl?: string;
 }
@@ -51,7 +53,7 @@ export function describeLive(live: LiveDetail): string {
     parts.push('the default');
   }
   for (const s of live.segments) {
-    parts.push(`segment ${s}`);
+    parts.push(s.startsWith('A/B test') ? s : `segment ${s}`);
   }
   if (live.identities) {
     parts.push(`${live.identities} identity override${live.identities === 1 ? '' : 's'}`);
@@ -84,6 +86,9 @@ export function incidentSummary(f: IncidentFacts): string {
   }
   if (f.changeTiming) {
     lines.push(`- Flag last changed in ${f.environment} ${f.changeTiming}`);
+  }
+  if (f.experiment) {
+    lines.push(`- ${f.experiment}`);
   }
   if (f.references.length) {
     lines.push('- Checked in code at:');

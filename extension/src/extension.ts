@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { Environment, Feature, FlagsmithClient, normaliseApiUrl } from './api';
+import { Environment, Feature, FlagsmithClient, explainReason, leadingVariant, normaliseApiUrl, parseUserSpec } from './api';
 import { publishCodeReferences } from './coderefs';
 import { registerEditorFeatures } from './editor';
 import { startLocalInstance } from './local';
@@ -219,6 +219,11 @@ export function activate(context: vscode.ExtensionContext): void {
     const why = event ? reasonText(event) : '';
     const timing = event ? store.changeTiming(feature, event) : undefined;
     const hasOverrides = live.segments.length > 0 || live.identities > 0;
+    const experiment = store.experimentFor(feature, env);
+    const testNote =
+      experiment?.status === 'running'
+        ? `\nA/B test "${experiment.name}" is running on this flag. Turning it off also pauses the test, so the broken period stays out of its results.`
+        : '';
     const everyone = `Turn off for everyone in ${env.name}`;
     const defaultOnly = 'Default only';
     const answer = await vscode.window.showWarningMessage(
@@ -234,6 +239,7 @@ export function activate(context: vscode.ExtensionContext): void {
               ? ' Turning off only the default would leave those overrides on.'
               : ' The default is already off; the overrides alone keep it on.'
             : '') +
+          testNote +
           '\n\nNo deploy needed.',
       },
       ...(hasOverrides ? [everyone, ...(live.default ? [defaultOnly] : [])] : [`Turn off in ${env.name}`]),
@@ -248,16 +254,24 @@ export function activate(context: vscode.ExtensionContext): void {
         done = `The default for "${feature.name}" is off in ${env.name}. Its overrides are still on.`;
       } else {
         const result = await store.turnOffEverywhere(feature, env);
-        done = `"${feature.name}" is off for everyone in ${env.name} (${killed(result)}).`;
+        // Read it back from Flagsmith rather than trusting the writes.
+        const after = await store.fetchLiveDetail(feature, env);
+        done = isLive(after)
+          ? `"${feature.name}" is still on in ${env.name} for ${describeLive(after)}: someone may have changed it at the same time.`
+          : `Flagsmith confirms nobody in ${env.name} gets "${feature.name}" now (turned off: ${killed(result)}).` +
+            (result.pausedExperiment ? ` A/B test "${result.pausedExperiment.name}" is paused.` : '');
       }
       const choice = await vscode.window.showInformationMessage(
         answer === defaultOnly
           ? `${done} Feature Health clears once the alert resolves.`
           : `${done} When the alert clears, Flag Responder offers to turn exactly these back on.`,
         'Copy incident summary',
+        'Check a user…',
       );
-      if (choice) {
+      if (choice === 'Copy incident summary') {
         await copyIncidentSummary({ key: feature.name, environmentKey: env.api_key });
+      } else if (choice) {
+        await checkUser({ key: feature.name });
       }
     } catch (err) {
       void vscode.window.showErrorMessage(`Flag Responder could not turn off ${feature.name}: ${describe(err)}`);
@@ -295,7 +309,8 @@ export function activate(context: vscode.ExtensionContext): void {
         modal: true,
         detail:
           `${status}\n\nThe kill switch turned it off ${duration(Date.now() - Date.parse(plan.at))} ago for ${planText(plan)}. ` +
-          'This turns exactly those back on and leaves everything else as it is.',
+          'This turns exactly those back on and leaves everything else as it is.' +
+          (plan.pausedExperiment ? ` It also resumes A/B test "${plan.pausedExperiment.name}".` : ''),
       },
       restore,
       keepOff,
@@ -312,11 +327,71 @@ export function activate(context: vscode.ExtensionContext): void {
       const result = await store.restoreAfterIncident(feature, env);
       void vscode.window.showInformationMessage(
         result.default || result.segments || result.identities
-          ? `"${feature.name}" is back on in ${env.name} for ${planText(result)}, as it was before the incident.`
+          ? `"${feature.name}" is back on in ${env.name} for ${planText(result)}, as it was before the incident.` +
+            (result.pausedExperiment ? ` A/B test "${result.pausedExperiment.name}" is running again.` : '')
           : `Nothing needed turning back on: "${feature.name}" was already back on in ${env.name}.`,
       );
     } catch (err) {
       void vscode.window.showErrorMessage(`Flag Responder could not restore ${feature.name}: ${describe(err)}`);
+    }
+  };
+
+  /**
+   * "Is this user still on the broken code?" Asks Flagsmith's own evaluation which value one user
+   * gets in each environment, and why (default, segment, identity override, split, experiment).
+   * The identity is transient, so nothing is stored in Flagsmith.
+   */
+  const checkUser = async (arg: unknown): Promise<void> => {
+    if (!store.connected || !store.client) {
+      return connect();
+    }
+    let feature = resolveFeature(arg);
+    if (!feature) {
+      const pick = await vscode.window.showQuickPick(
+        store.features.map((f) => ({ label: f.name, description: f.description ?? undefined, feature: f })),
+        { title: 'Check which flag?' },
+      );
+      if (!pick) {
+        return;
+      }
+      feature = pick.feature;
+    }
+    const flag = feature;
+    const input = await vscode.window.showInputBox({
+      title: `Who gets "${flag.name}"? Ask Flagsmith`,
+      prompt: 'A user id, then any traits your segments use as key=value. An id that looks like an email is also sent as the email trait. Nothing is saved in Flagsmith.',
+      placeHolder: 'priya@example.com plan=pro',
+      value: context.workspaceState.get<string>('flaglens.lastUserSpec') ?? '',
+      validateInput: (v) => (parseUserSpec(v) ? undefined : 'Start with a user id, then optional key=value traits'),
+    });
+    const spec = input ? parseUserSpec(input) : undefined;
+    if (!input || !spec) {
+      return;
+    }
+    await context.workspaceState.update('flaglens.lastUserSpec', input);
+    try {
+      const client = store.client;
+      const results = await Promise.all(
+        store.environments.map(async (env) => {
+          const f = (await client.evaluateFor(env, spec.identifier, spec.traits)).find((x) => x.feature.name === flag.name);
+          if (!f) {
+            return `${env.name}: not served`;
+          }
+          const value = f.feature_state_value !== null && f.feature_state_value !== '' ? ` with value "${f.feature_state_value}"` : '';
+          const exp = f.metadata?.experiment;
+          const inExperiment = exp ? `, experiment "${exp.name}"` : '';
+          return `${env.name}: ${f.enabled ? 'ON' : 'off'}${value}, because of ${explainReason(f.reason)}${inExperiment}`;
+        }),
+      );
+      const again = await vscode.window.showInformationMessage(
+        `Flagsmith says ${spec.identifier} gets "${flag.name}" — ${results.join(' · ')}.`,
+        'Check another user',
+      );
+      if (again) {
+        await checkUser({ key: flag.name });
+      }
+    } catch (err) {
+      void vscode.window.showErrorMessage(`Flag Responder could not ask Flagsmith: ${describe(err)}`);
     }
   };
 
@@ -373,6 +448,14 @@ export function activate(context: vscode.ExtensionContext): void {
         .map((u) => ({ title: u.title ?? 'Alert', url: u.url })),
       live,
       changeTiming: event ? store.changeTiming(feature, event) : undefined,
+      experiment: (() => {
+        const x = store.experimentFor(feature, env);
+        if (!x) {
+          return undefined;
+        }
+        const lead = leadingVariant(store.resultsFor(env, x));
+        return `A/B test "${x.name}" is ${x.status}${lead ? `; results so far: ${lead.text}` : ''}`;
+      })(),
       references,
       dashboardUrl: store.featureUrl(feature, env),
     });
@@ -571,6 +654,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('flaglens.copyIncidentSummary', copyIncidentSummary),
     vscode.commands.registerCommand('flaglens.copyAlertRule', copyAlertRule),
     vscode.commands.registerCommand('flaglens.restoreAfterIncident', restoreAfterIncident),
+    vscode.commands.registerCommand('flaglens.checkUser', checkUser),
     store.onIncident((i) => void onIncident(i)),
     store.onRecovered((i) => void onRecovered(i)),
     vscode.commands.registerCommand('flaglens.openInDashboard', (arg: unknown) => {

@@ -1,6 +1,6 @@
 # Flag Responder for Flagsmith
 
-Handle Flagsmith incidents at the line of code that reads the flag. A Feature Health alert turns that line red, one confirmed click turns the flag off for everyone (segment and identity overrides included), and when the alert clears it turns back on exactly what it turned off. It also shows live flag state above every flag check and catches flag keys that do not exist. Built for self-hosted, open-source Flagsmith; works with any instance, including Flagsmith SaaS.
+Handle Flagsmith incidents at the line of code that reads the flag. A Feature Health alert turns that line red, one confirmed click turns the flag off for everyone (segment and identity overrides and A/B test traffic included), and when the alert clears it turns back on exactly what it turned off. It also shows live flag state above every flag check and catches flag keys that do not exist. Built for self-hosted, open-source Flagsmith; works with any instance, including Flagsmith SaaS.
 
 Community extension, not affiliated with Flagsmith.
 
@@ -8,6 +8,8 @@ Community extension, not affiliated with Flagsmith.
 
 - **Alert-to-line kill switch.** When a Feature Health provider (Grafana, Alertmanager or any webhook) marks a flag unhealthy, Flag Responder flags the line that checks it, turns the status bar red and says when the flag last changed relative to the alert. One confirmed click turns the flag off for everyone in that environment: the default and every segment and identity override that is on.
 - **Restore after the incident.** The kill switch remembers what it turned off. When Feature Health reports the flag healthy again, Flag Responder offers to turn exactly those back on, and nothing else.
+- **Check a user.** Ask Flagsmith's own evaluation which value any user gets in each environment, and why: the default, a segment, an identity override, a split or an A/B test. Nothing is stored.
+- **A/B tests next to the code.** With Flagsmith Experimentation, see each flag's test and its leading variant above the check, with lift and chance to win in the hover. The kill switch pauses a running test and the restore resumes it.
 - **Incident summary.** Copy a Markdown brief with the alert, who still gets the flag, when it last changed and permalinks to every line that reads it.
 - **Alert rules in one click.** Create a Prometheus alerting rule and Alertmanager receiver for any flag and environment, with the labels and webhook URL Flagsmith Feature Health expects. Flag Responder sets up the Feature Health provider if the project has none.
 - **Flag state above every flag check.** A code lens shows whether the flag is on in your current environment, with a one-click toggle and a summary across all environments.

@@ -10,7 +10,8 @@ export async function renderCheckout(userId: string): Promise<string> {
   const flags = await flagsmith.getIdentityFlags(userId);
 
   if (flags.isFeatureEnabled('new_checkout')) {
-    return 'one-page checkout';
+    // A/B test "One-page checkout": the variant serves "one_page", the control "classic".
+    return flags.getFeatureValue('new_checkout') === 'one_page' ? 'one-page checkout' : 'classic checkout';
   }
   if (flags.isFeatureEnabled('legacy_cart')) {
     return 'legacy multi-step cart';

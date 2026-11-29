@@ -86,6 +86,8 @@ export interface KillResult {
   segmentIds: number[];
   segmentNames: string[];
   identityIds: number[];
+  /** An A/B test the kill switch paused, to resume on restore. */
+  pausedExperiment?: { id: number; name: string };
 }
 
 function isIdentityState(s: FeatureState): boolean {
@@ -94,6 +96,114 @@ function isIdentityState(s: FeatureState): boolean {
 
 function isSegmentState(s: FeatureState): boolean {
   return !isIdentityState(s) && idOf(s.feature_segment) !== undefined;
+}
+
+/** A Flagsmith Experimentation A/B test on a multivariate flag, scoped to one environment. */
+export interface Experiment {
+  id: number;
+  feature: number | { id: number; name: string };
+  name: string;
+  hypothesis?: string;
+  status: 'created' | 'running' | 'paused' | 'completed' | string;
+  metrics?: { metric: number; metric_name?: string; direction?: string; expected_direction?: string }[];
+  experiment_rollout?: {
+    enabled: boolean;
+    rollout_percentage: number;
+    multivariate_feature_state_values?: { multivariate_feature_option: number; percentage_allocation: number }[];
+  };
+  started_at?: string | null;
+}
+
+export interface VariantInference {
+  lift: number;
+  ci_low: number;
+  ci_high: number;
+  chance_to_win: number;
+}
+
+/** The latest computed results of an experiment: per metric, per variant counts and inference. */
+export interface ExperimentResults {
+  as_of: string | null;
+  metrics: {
+    metric_id: number;
+    variants: Record<string, { n: number; sum: number }>;
+    inference: Record<string, VariantInference | null>;
+  }[];
+}
+
+/** The leading variant of an experiment's first metric, in words: "one_page +48%, 93% chance to win". */
+export function leadingVariant(results: ExperimentResults | undefined): { variant: string; text: string } | undefined {
+  const metric = results?.metrics[0];
+  if (!metric) {
+    return undefined;
+  }
+  const best = Object.entries(metric.inference)
+    .filter((e): e is [string, VariantInference] => !!e[1])
+    .sort((a, b) => b[1].chance_to_win - a[1].chance_to_win)[0];
+  if (!best) {
+    return undefined;
+  }
+  const [variant, inf] = best;
+  const lift = `${inf.lift >= 0 ? '+' : ''}${Math.round(inf.lift * 100)}%`;
+  return { variant, text: `${variant} ${lift}, ${Math.round(inf.chance_to_win * 100)}% chance to win` };
+}
+
+/** One flag as Flagsmith's own evaluation serves it to one user. */
+export interface EvaluatedFlag {
+  feature: { id: number; name: string };
+  enabled: boolean;
+  feature_state_value: string | number | boolean | null;
+  reason?: string;
+  metadata?: { experiment?: { id: number; name: string; in_experiment?: boolean } };
+}
+
+export interface Trait {
+  trait_key: string;
+  trait_value: string | number | boolean;
+}
+
+/** "TARGETING_MATCH; segment=internal_staff" -> "segment internal_staff", and so on. */
+export function explainReason(reason: string | undefined): string {
+  if (!reason) {
+    return 'the environment default';
+  }
+  const segment = /segment=([^;]+)/.exec(reason);
+  if (segment) {
+    return `segment ${segment[1].trim()}`;
+  }
+  if (/IDENTITY_OVERRIDE/.test(reason)) {
+    return 'an identity override for this user';
+  }
+  const split = /SPLIT;?\s*weight=([\d.]+)/.exec(reason);
+  if (split) {
+    return `a ${split[1]}% split`;
+  }
+  if (/^DEFAULT/.test(reason)) {
+    return 'the environment default';
+  }
+  return reason.toLowerCase();
+}
+
+/** Parses "priya@example.com email=priya@example.com plan=pro" into an identifier and traits. */
+export function parseUserSpec(input: string): { identifier: string; traits: Trait[] } | undefined {
+  const parts = input.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length || parts[0].includes('=')) {
+    return undefined;
+  }
+  const traits: Trait[] = [];
+  for (const p of parts.slice(1)) {
+    const i = p.indexOf('=');
+    if (i <= 0) {
+      return undefined;
+    }
+    const raw = p.slice(i + 1);
+    const value = /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw === 'true' ? true : raw === 'false' ? false : raw;
+    traits.push({ trait_key: p.slice(0, i), trait_value: value });
+  }
+  if (parts[0].includes('@') && !traits.some((t) => t.trait_key === 'email')) {
+    traits.push({ trait_key: 'email', trait_value: parts[0] });
+  }
+  return { identifier: parts[0], traits };
 }
 
 /** Flagsmith returns related objects either as an id or as an object with an id. */
@@ -340,6 +450,46 @@ export class FlagsmithClient {
       return;
     }
     await this.request('PATCH', `/environments/${env.api_key}/featurestates/${state.id}/`, { enabled });
+  }
+
+  /** Experiments in one environment. Throws ApiError 403 when Experimentation is switched off. */
+  listExperiments(env: Environment): Promise<Experiment[]> {
+    return this.list<Experiment>(`/environments/${env.api_key}/experiments/?page_size=100`);
+  }
+
+  async experimentResults(env: Environment, id: number): Promise<ExperimentResults | undefined> {
+    const data = await this.request<{ results: { as_of: string | null; payload: { metrics: ExperimentResults['metrics'] } | null } | null }>(
+      'GET',
+      `/environments/${env.api_key}/experiments/${id}/results/`,
+    );
+    return data.results?.payload ? { as_of: data.results.as_of, metrics: data.results.payload.metrics } : undefined;
+  }
+
+  /** Pausing stops new users counting towards the results. It does not change who gets the flag. */
+  async pauseExperiment(env: Environment, id: number): Promise<void> {
+    await this.request('POST', `/environments/${env.api_key}/experiments/${id}/pause/`);
+  }
+
+  /** Starts an experiment, or resumes a paused one. */
+  async startExperiment(env: Environment, id: number): Promise<void> {
+    await this.request('POST', `/environments/${env.api_key}/experiments/${id}/start/`);
+  }
+
+  /**
+   * Asks Flagsmith which flags one user gets in an environment, and why, using Flagsmith's own
+   * evaluation. The identity is transient, so nothing is stored in Flagsmith.
+   */
+  async evaluateFor(env: Environment, identifier: string, traits: Trait[]): Promise<EvaluatedFlag[]> {
+    const res = await fetch(`${this.apiUrl}/identities/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Environment-Key': env.api_key },
+      body: JSON.stringify({ identifier, traits, transient: true }),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      throw new ApiError(res.status, `POST /identities/ returned ${res.status}: ${text.slice(0, 200)}`);
+    }
+    return (JSON.parse(text) as { flags: EvaluatedFlag[] }).flags;
   }
 
   /** Feature Health providers of a project, each with its webhook URL. */

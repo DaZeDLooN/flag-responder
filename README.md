@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/DaZeDLooN/flag-responder/actions/workflows/ci.yml/badge.svg)](https://github.com/DaZeDLooN/flag-responder/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/DaZeDLooN/flag-responder)](https://github.com/DaZeDLooN/flag-responder/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-When monitoring says a feature is broken, Flag Responder puts the alert on the `if` statement that reads the flag, shows who is still getting it, and turns it off for all of them in one confirmed step. When the alert clears, it turns back on exactly what it turned off. Day to day, it shows each flag's live state above the code that checks it and catches flag keys that don't exist in Flagsmith.
+When monitoring says a feature is broken, Flag Responder puts the alert on the `if` statement that reads the flag, shows who is still getting it, and turns it off for all of them in one confirmed step, pausing any A/B test running on it. When the alert clears, it turns back on exactly what it turned off and resumes the test. Day to day, it shows each flag's live state and A/B test results above the code that checks it, asks Flagsmith which value any user gets and why, and catches flag keys that don't exist in Flagsmith.
 
 It is built for self-hosted, open-source Flagsmith, which the quick start runs for you with Docker.
 
@@ -19,10 +19,11 @@ A flag incident usually goes like this. An alert fires, someone works out which 
 Flag Responder handles that whole loop in the editor:
 
 1. **The alert lands on the line.** A Flagsmith Feature Health alert (from Prometheus, Grafana or any webhook) turns the `if` that reads the flag red, and tells you when the flag last changed, for example "changed 4 minutes before the alert".
-2. **Off for everyone, not just the default.** The kill switch lists who still gets the flag (the default, each segment override, each identity override) and turns all of them off in one confirmed step, on normal and versioned environments.
+2. **Off for everyone, not just the default.** The kill switch lists who still gets the flag (the default, each segment override, each identity override, an A/B test's traffic) and turns all of them off in one confirmed step, on normal and versioned environments. A running A/B test is paused too, so the broken period stays out of its results. Then it reads the flag back from Flagsmith to confirm nobody still gets it.
 3. **The team gets the facts.** One click copies a Markdown incident summary: the alert, who still had the flag, when it changed, and links to each line that reads it.
-4. **Back to how it was.** When Feature Health reports the flag healthy again, Flag Responder offers to turn back on exactly what the kill switch turned off, and nothing else.
-5. **Alerts that know which flag they are about.** One command writes the Prometheus rule and Alertmanager receiver for any flag, with the labels Flagsmith expects.
+4. **Back to how it was.** When Feature Health reports the flag healthy again, Flag Responder offers to turn back on exactly what the kill switch turned off, and nothing else, and resumes the A/B test.
+5. **"Is this user still on the broken code?"** Type a user id and traits, and Flagsmith's own evaluation answers, for every environment: on or off, which value, and why (the default, a segment, an identity override, a percentage split or an A/B test). Nothing is saved in Flagsmith.
+6. **Alerts that know which flag they are about.** One command writes the Prometheus rule and Alertmanager receiver for any flag, with the labels Flagsmith expects.
 
 ### How it compares
 
@@ -34,6 +35,8 @@ Flag Responder handles that whole loop in the editor:
 | Turns off segment and identity overrides too | n/a | One at a time | Yes, in one step |
 | Puts back exactly what was turned off | n/a | From memory | Yes |
 | Writes the alert rule that feeds it | n/a | No | Yes |
+| Pauses a running A/B test during the incident and resumes it after | n/a | By hand, in another screen | Yes |
+| A/B test results above the code | PostHog yes, LaunchDarkly no | No | Yes, Flagsmith Experimentation |
 
 Hosted platforms such as LaunchDarkly can also roll a flag back automatically when a metric breaks. Flag Responder keeps a person in the loop instead, and brings the decision to the developer who owns the code, on Flagsmith you run yourself. Flagsmith has no official editor extension.
 
@@ -47,6 +50,12 @@ When a Feature Health provider reports a flag unhealthy, Flag Responder notifies
 **Copy incident summary** puts a Markdown brief on the clipboard for Slack or an issue: the alert and its links, who still gets the flag, when it last changed, and permalinks to every line that reads it.
 
 ![Feature Health notification with Show in code, Turn off in Production and Copy summary](docs/images/incident-notification.png)
+
+### Who still gets the flag? Ask Flagsmith
+**Check a user** (in the flag's hover, its right-click menu, or after the kill switch) takes a user id and traits such as `priya@example.com plan=pro` and asks Flagsmith's own evaluation which value that user gets in each environment, and why: `Production: ON, because of segment internal_staff`. It uses a transient identity, so nothing is stored. It is the quickest way to prove that a fix reached the users you care about, and to understand why one customer sees something the others don't.
+
+### A/B tests next to the code
+With Flagsmith Experimentation, the code lens above a flag check shows its A/B test and the leader so far, for example `A/B test "One-page checkout" running · one_page +48%, 93% chance to win`, and the hover lists every variant with its users, conversion, lift, 95% interval and chance to win. During an incident the kill switch pauses the test, so a broken variant's bad period doesn't skew the result, and the restore resumes it.
 
 ### Restore after the incident
 The kill switch remembers exactly what it turned off. When Feature Health reports the flag healthy again, a notification offers to turn those back on: the same default, the same segment overrides, the same identity overrides. A code lens and the hover offer the same while it waits. Anything already back on stays as it is, and so does everything the kill switch did not touch. Versioned environments work too, because overrides are matched by segment and identity rather than by feature-state id.
@@ -86,6 +95,9 @@ Publish where each flag is used to Flagsmith's Code References from a local chec
 | Missing-flag quick fix | Admin API: create feature |
 | Stale and unhealthy markers | `STALE` and `UNHEALTHY` system tags |
 | Kill switch and incident alerts | Feature Health events and the webhook provider |
+| A/B tests in the code lens and hover; pause and resume during incidents | Flagsmith Experimentation: experiments, metrics, Bayesian results (lift, 95% interval, chance to win), pause and start |
+| Check a user | Flagsmith's SDK identity evaluation with transient identities and traits, including the evaluation reason and experiment membership |
+| Demo traffic for the A/B test | Warehouse connection on Flagsmith's own Postgres, the events API (`$flag_exposure` and `purchase`), exposure and result refresh |
 | Restore after the incident | `HEALTHY` Feature Health events; overrides matched by segment and identity id, so it works across feature versions |
 | Kill switch that covers every override | Segment overrides (feature segments) and identity overrides, through both the classic and the v2 versioning APIs |
 | Override counts in hovers and the sidebar | Per-environment feature listing (`num_segment_overrides`, `num_identity_overrides`) |
@@ -100,7 +112,7 @@ The same checks run in CI through the CLI, so a pull request that reads a flag m
 
 You need Docker, Node.js 18 or later and VS Code 1.90 or later. Commands are the same on macOS, Linux and Windows unless marked.
 
-**1. Start open-source Flagsmith** (pinned to 2.295.2) on http://localhost:8000. The first start downloads the images, so give it a few minutes.
+**1. Start open-source Flagsmith** (pinned to 2.295.2, with Experimentation switched on) on http://localhost:8000. The first start downloads the images, so give it a few minutes.
 
 ```bash
 cd self-hosted
@@ -114,7 +126,7 @@ cd ../demo-app
 node setup.mjs
 ```
 
-It waits for Flagsmith, signs up the admin account `admin@example.com` with a random password, creates the `Flag Responder Demo` project with Development and Production, creates an organisation API key and loads the demo flags. At the end it prints the dashboard login and the key. Keep both private.
+It waits for Flagsmith, signs up the admin account `admin@example.com` with a random password, creates the `Flag Responder Demo` project with Development and Production, creates an organisation API key and loads the demo flags. That includes an A/B test, "One-page checkout", running on half of Production with some simulated shopper traffic, so it has results to show. At the end it prints the dashboard login and the key. Keep both private.
 
 <details>
 <summary>Prefer to click through the dashboard, or already have an account?</summary>
@@ -137,10 +149,10 @@ node seed.mjs
 
 </details>
 
-**3. Install Flag Responder.** Download `flag-responder-v0.6.0.vsix` from the [latest release](https://github.com/DaZeDLooN/flag-responder/releases/latest), then:
+**3. Install Flag Responder.** Download `flag-responder-v0.7.0.vsix` from the [latest release](https://github.com/DaZeDLooN/flag-responder/releases/latest), then:
 
 ```bash
-code --install-extension flag-responder-v0.6.0.vsix
+code --install-extension flag-responder-v0.7.0.vsix
 ```
 
 Or in VS Code: Extensions view, `...` menu, Install from VSIX. To build it yourself instead, see [Development](#development).
@@ -159,10 +171,12 @@ The incident steps run scripts that need the key in your terminal; `setup.mjs` p
 | Put the cursor on `new_chekout`, open the lightbulb | "Change to new_checkout" and "Create in Flagsmith" |
 | Click "toggle" on `new_checkout` | It flips in Flagsmith within a second; the dashboard agrees |
 | Click the status bar, choose Production, toggle | Amber status bar and a confirmation dialog |
+| Hover `new_checkout` on line 12 | The A/B test "One-page checkout" with each variant's users, conversion and chance to win |
+| Click **Check a user** in the hover, type `priya@example.com` | `Production: ON, because of segment internal_staff`; with `sam@gmail.com` it is off, or in the A/B test |
 | Run `node simulate-incident.mjs unhealthy` in `demo-app` | Within 15 seconds: notification, red status bar, red line and a 🔥 "turn off in Production" lens. `new_checkout` is off by default in Production but on for the `internal_staff` segment, and Flag Responder counts that as live |
-| Click the 🔥 lens | The dialog quotes the alert, says when the flag last changed, and shows "Still on for segment internal_staff" |
-| Confirm "Turn off for everyone in Production", then "Copy incident summary" | The `internal_staff` override is off, so nobody gets the flag; a Markdown incident brief is on your clipboard |
-| Run `node simulate-incident.mjs healthy` | Within 15 seconds: "healthy again" with **Turn those back on…**. Confirm it and `internal_staff` gets the flag again, exactly as before the incident |
+| Click the 🔥 lens | The dialog quotes the alert, says when the flag last changed, shows "Still on for segment internal_staff and A/B test "One-page checkout"", and says the test will be paused |
+| Confirm "Turn off for everyone in Production" | "Flagsmith confirms nobody in Production gets new_checkout now", and the A/B test is paused. **Check a user** `priya@example.com` now says off |
+| Run `node simulate-incident.mjs healthy` | Within 15 seconds: "healthy again" with **Turn those back on…**. Confirm it: `internal_staff` and the A/B test's shoppers get the flag again and the test is running, exactly as before the incident |
 | Hover `new_checkout`, click **Alert rule**, choose Production | A YAML tab with a Prometheus rule and Alertmanager receiver for that flag, also on your clipboard |
 | Click the cloud icon in the Code audit view | Code references published; open the flag in Flagsmith to see them |
 
@@ -219,6 +233,9 @@ docs/            screenshots and CI examples
 
 - Hovers and the sidebar show how many segment and identity overrides a flag has; the kill switch names and turns off the ones that are on. The segments' rules themselves are not shown.
 - "Changed before the alert" uses the time the environment default last changed. It does not say who changed it.
+- Restore works from the VS Code workspace where the kill switch ran, which keeps the record of what was turned off.
+- A/B test results need events from your app: the Flagsmith SDKs send them with events enabled (for Node, `@flagsmith/nodejs` 9.1 or later). The demo's seed sends simulated shopper events instead.
+- Setting names start with `flaglens.`, the project's earlier name, so existing settings keep working.
 - Flagsmith's Code References API currently accepts only `github` as the provider, so permalinks to other hosts may not resolve, although references still appear in Flagsmith.
 - The CLI needs network access to the Flagsmith instance, so a CI job checking a laptop-only instance will not reach it.
 
