@@ -7,7 +7,7 @@ This wiki explains how it works, from "what is a feature flag?" up to the code. 
 ## The whole idea in one picture
 
 ```mermaid
-flowchart LR
+flowchart TB
     A["Monitoring sees errors<br/>(Prometheus, Grafana, any webhook)"] --> B["Flagsmith Feature Health<br/>marks the flag unhealthy"]
     B --> C["Flag Responder shows it<br/>on the line that reads the flag"]
     C --> D["Kill switch: off for everyone<br/>default, overrides, A/B test"]

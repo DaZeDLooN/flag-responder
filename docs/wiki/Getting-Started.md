@@ -3,7 +3,7 @@
 About 5 minutes. You need **Docker**, **Node.js 18+** and **VS Code 1.90+**. Commands work the same on macOS, Linux and Windows unless marked.
 
 ```mermaid
-flowchart LR
+flowchart TB
     A["1. docker compose up<br/>(Flagsmith on :8000)"] --> B["2. node setup.mjs<br/>(account, project, flags,<br/>A/B test, API key)"]
     B --> C["3. Install the .vsix"]
     C --> D["4. Connect in VS Code<br/>(paste the key)"]

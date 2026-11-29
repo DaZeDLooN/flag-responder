@@ -21,6 +21,17 @@ House style:
 - logic that decides things goes in a pure module with a test (see [[Architecture]]);
 - anything that writes to Flagsmith gets a live case in `demo-app/e2e.mjs`.
 
+## Editing this wiki
+
+The pages live in [`docs/wiki`](https://github.com/DaZeDLooN/flag-responder/tree/master/docs/wiki), so wiki changes go through pull requests like code. To publish them, run from the repository root:
+
+```bash
+./docs/wiki/publish.sh                                          # macOS / Linux
+powershell -ExecutionPolicy Bypass -File docs\wiki\publish.ps1   # Windows
+```
+
+The interactive explainer is [`docs/explainer/index.html`](https://github.com/DaZeDLooN/flag-responder/blob/master/docs/explainer/index.html): one self-contained HTML file, served by GitHub Pages.
+
 ## Ideas: from small to ambitious
 
 ```mermaid
