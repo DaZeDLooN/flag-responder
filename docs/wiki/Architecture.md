@@ -60,7 +60,7 @@ sequenceDiagram
     S->>F: per environment: A/B tests, and results for running ones
     Note over S: newest health event per flag and environment
     S->>F: for flags with an open alert: every state + segment links (who is still on?)
-    Note over S: new UNHEALTHY → incident; new HEALTHY → offer restore
+    Note over S: new UNHEALTHY → incident, new HEALTHY → offer restore
     S-->>S: fire change event → lenses, hovers, sidebars, status bar redraw
 ```
 
