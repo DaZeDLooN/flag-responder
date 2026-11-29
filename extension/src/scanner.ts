@@ -63,7 +63,8 @@ export function scanText(text: string, extra: RegExp[] = []): FlagReference[] {
       return;
     }
     seen.add(start);
-    refs.push({ key, start, end: start + key.length, strong });
+    // A call left in a comment still counts as a reference, but is never reported as a bug.
+    refs.push({ key, start, end: start + key.length, strong: strong && !inComment(text, start) });
   };
 
   for (const { re, strong } of BUILT_IN) {
@@ -101,6 +102,29 @@ export function scanText(text: string, extra: RegExp[] = []): FlagReference[] {
   }
 
   return refs.sort((x, y) => x.start - y.start);
+}
+
+const STRINGS = /(['"`])(?:\\.|(?!\1)[^\\\n])*\1/g;
+
+/**
+ * True when `pos` is inside a // or # line comment, or a /* block comment *\/. A quick check
+ * rather than a parser: strings on the line are blanked first, so "src/**\/*.ts" or "#fff" in a
+ * string do not count as comments.
+ */
+export function inComment(text: string, pos: number): boolean {
+  const lineStart = text.lastIndexOf('\n', pos - 1) + 1;
+  const before = text.slice(lineStart, pos).replace(STRINGS, '""');
+  if (/\/\/|(^|\s)#/.test(before)) {
+    return true;
+  }
+  const open = text.lastIndexOf('/*', pos);
+  if (open === -1 || text.lastIndexOf('*/', pos) > open) {
+    return false;
+  }
+  const openLineStart = text.lastIndexOf('\n', open - 1) + 1;
+  const openLineEnd = text.indexOf('\n', open);
+  const openLine = text.slice(openLineStart, openLineEnd === -1 ? undefined : openLineEnd);
+  return openLine.replace(STRINGS, '""').includes('/*');
 }
 
 /** Classic Levenshtein distance, used for "did you mean" suggestions. */

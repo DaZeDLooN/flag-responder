@@ -145,6 +145,8 @@ test('kill switch in a normal environment turns off the default and every overri
     segmentIds: [40],
     segmentNames: ['beta'],
     identityIds: [5],
+    problems: [],
+    testSegments: [],
   });
 });
 
@@ -174,6 +176,8 @@ test('kill switch in a versioned environment publishes one version, then patches
     segmentIds: [40],
     segmentNames: ['beta'],
     identityIds: [5],
+    problems: [],
+    testSegments: [],
   });
 });
 
@@ -182,7 +186,7 @@ test('kill switch writes nothing when everything is already off', async () => {
   const calls = script(() => [200, off]);
   const result = await new FlagsmithClient(API, 'k').turnOffEverywhere(normal, 3);
   assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
-  assert.deepEqual(result, { default: false, segments: 0, identities: 0, segmentIds: [], segmentNames: [], identityIds: [] });
+  assert.deepEqual(result, { default: false, segments: 0, identities: 0, segmentIds: [], segmentNames: [], identityIds: [], problems: [], testSegments: [] });
 });
 
 // After a kill switch: everything is off, plus an override for another segment that was always off.

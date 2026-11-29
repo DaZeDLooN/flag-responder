@@ -5,6 +5,7 @@ export interface Project {
   id: number;
   name: string;
   organisation: number;
+  hide_disabled_flags?: boolean | null;
 }
 
 export interface Environment {
@@ -13,6 +14,8 @@ export interface Environment {
   api_key: string;
   project: number;
   use_v2_feature_versioning?: boolean;
+  /** When on, Flagsmith leaves disabled flags out of what it serves to users. */
+  hide_disabled_flags?: boolean | null;
 }
 
 export interface Tag {
@@ -88,6 +91,19 @@ export interface KillResult {
   identityIds: number[];
   /** An A/B test the kill switch paused and/or took traffic away from, to put back on restore. */
   pausedExperiment?: { id: number; name: string; paused: boolean; trafficOff: boolean };
+  /** Writes Flagsmith refused. The rest still went through, so as much as possible is off (or back on). */
+  problems?: string[];
+  /** A/B test system segments ("experiment-<id>-rollout") that were on and left to the experiment API. */
+  testSegments?: string[];
+}
+
+/** A short, readable reason for a failed request. */
+export function errorText(err: unknown): string {
+  if (err instanceof ApiError) {
+    const body = (err.body ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    return `Flagsmith answered ${err.status}${body ? ` (${body})` : ''}`;
+  }
+  return err instanceof Error ? err.message : String(err);
 }
 
 /** Flagsmith Experimentation serves a test through a system segment named "experiment-<id>-rollout". */
@@ -203,7 +219,8 @@ export function parseUserSpec(input: string): { identifier: string; traits: Trai
       return undefined;
     }
     const raw = p.slice(i + 1);
-    const value = /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw === 'true' ? true : raw === 'false' ? false : raw;
+    // Numbers become numbers for numeric segment rules; "007" or a zip code like "01234" stays text.
+    const value = /^-?(0|[1-9]\d*)(\.\d+)?$/.test(raw) ? Number(raw) : raw === 'true' ? true : raw === 'false' ? false : raw;
     traits.push({ trait_key: p.slice(0, i), trait_value: value });
   }
   if (parts[0].includes('@') && !traits.some((t) => t.trait_key === 'email')) {
@@ -401,48 +418,81 @@ export class FlagsmithClient {
     // An A/B test's override sits on a system segment that only the experiment API may change.
     const segments = anySegments.filter((s) => !isExperimentSegment(linkOf.get(idOf(s.feature_segment)!)));
 
+    const testSegments = anySegments
+      .map((s) => linkOf.get(idOf(s.feature_segment)!))
+      .filter((l): l is FeatureSegment => isExperimentSegment(l))
+      .map((l) => l.segment_name!);
+    // Keep going past a refused write: in an incident, everything that can be turned off should be.
+    const problems: string[] = [];
+    let defaultDone = false;
+    let segmentsDone: FeatureState[] = [];
     if (env.use_v2_feature_versioning) {
       // Versioned environments change the default and segment overrides through one new version.
       if (fallback || segments.length) {
-        await this.request('POST', `/environments/${env.id}/features/${featureId}/versions/`, {
-          publish_immediately: true,
-          feature_states_to_update: [
-            ...(fallback ? [{ feature_segment: null, enabled, feature_state_value: fallback.feature_state_value }] : []),
-            ...segments.map((s) => ({
-              feature_segment: { segment: linkOf.get(idOf(s.feature_segment)!)?.segment },
-              enabled,
-              feature_state_value: s.feature_state_value,
-            })),
-          ],
-        });
+        try {
+          await this.request('POST', `/environments/${env.id}/features/${featureId}/versions/`, {
+            publish_immediately: true,
+            feature_states_to_update: [
+              ...(fallback ? [{ feature_segment: null, enabled, feature_state_value: fallback.feature_state_value }] : []),
+              ...segments.map((s) => ({
+                feature_segment: { segment: linkOf.get(idOf(s.feature_segment)!)?.segment },
+                enabled,
+                feature_state_value: s.feature_state_value,
+              })),
+            ],
+          });
+          defaultDone = !!fallback;
+          segmentsDone = segments;
+        } catch (err) {
+          problems.push(`the default and segment overrides (new version): ${errorText(err)}`);
+        }
       }
     } else {
       if (fallback) {
-        await this.request('PATCH', `/environments/${env.api_key}/featurestates/${fallback.id}/`, { enabled });
+        try {
+          await this.request('PATCH', `/environments/${env.api_key}/featurestates/${fallback.id}/`, { enabled });
+          defaultDone = true;
+        } catch (err) {
+          problems.push(`the default: ${errorText(err)}`);
+        }
       }
       for (const s of segments) {
-        await this.request('PUT', `/features/featurestates/${s.id}/`, {
-          enabled,
-          feature: featureId,
-          environment: env.id,
-          feature_segment: idOf(s.feature_segment),
-          feature_state_value: s.feature_state_value,
-        });
+        try {
+          await this.request('PUT', `/features/featurestates/${s.id}/`, {
+            enabled,
+            feature: featureId,
+            environment: env.id,
+            feature_segment: idOf(s.feature_segment),
+            feature_state_value: s.feature_state_value,
+          });
+          segmentsDone.push(s);
+        } catch (err) {
+          const link = linkOf.get(idOf(s.feature_segment)!);
+          problems.push(`segment ${link?.segment_name ?? idOf(s.feature_segment)}: ${errorText(err)}`);
+        }
       }
     }
+    const identitiesDone: FeatureState[] = [];
     for (const s of identities) {
-      await this.request('PATCH', `/environments/${env.api_key}/identities/${idOf(s.identity)}/featurestates/${s.id}/`, {
-        enabled,
-      });
+      try {
+        await this.request('PATCH', `/environments/${env.api_key}/identities/${idOf(s.identity)}/featurestates/${s.id}/`, {
+          enabled,
+        });
+        identitiesDone.push(s);
+      } catch (err) {
+        problems.push(`identity override ${idOf(s.identity)}: ${errorText(err)}`);
+      }
     }
-    const segmentLinks = segments.map((s) => linkOf.get(idOf(s.feature_segment)!)).filter((l): l is FeatureSegment => !!l);
+    const segmentLinks = segmentsDone.map((s) => linkOf.get(idOf(s.feature_segment)!)).filter((l): l is FeatureSegment => !!l);
     return {
-      default: !!fallback,
-      segments: segments.length,
-      identities: identities.length,
+      default: defaultDone,
+      segments: segmentsDone.length,
+      identities: identitiesDone.length,
       segmentIds: segmentLinks.map((l) => l.segment),
       segmentNames: segmentLinks.map((l) => l.segment_name ?? `segment ${l.segment}`),
-      identityIds: identities.map((s) => idOf(s.identity)!),
+      identityIds: identitiesDone.map((s) => idOf(s.identity)!),
+      problems,
+      testSegments,
     };
   }
 
@@ -513,6 +563,7 @@ export class FlagsmithClient {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Environment-Key': env.api_key },
       body: JSON.stringify({ identifier, traits, transient: true }),
+      signal: AbortSignal.timeout(15000),
     });
     const text = await res.text();
     if (!res.ok) {

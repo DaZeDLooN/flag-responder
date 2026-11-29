@@ -256,10 +256,30 @@ export function activate(context: vscode.ExtensionContext): void {
         const result = await store.turnOffEverywhere(feature, env);
         // Read it back from Flagsmith rather than trusting the writes.
         const after = await store.fetchLiveDetail(feature, env);
-        done = isLive(after)
-          ? `"${feature.name}" is still on in ${env.name} for ${describeLive(after)}: someone may have changed it at the same time.`
-          : `Flagsmith confirms nobody in ${env.name} gets "${feature.name}" now (turned off: ${killed(result)}).` +
-            (result.pausedExperiment ? ` A/B test "${result.pausedExperiment.name}" is paused.` : '');
+        const problems = result.problems ?? [];
+        if (isLive(after)) {
+          // Say so plainly: users are still on the broken path.
+          const retry = 'Try again';
+          const pick = await vscode.window.showErrorMessage(
+            `"${feature.name}" is still on in ${env.name} for ${describeLive(after)}. ` +
+              (problems.length
+                ? `Flagsmith refused: ${problems.join('; ')}.`
+                : 'Someone may have changed it at the same time.') +
+              (killed(result) ? ` Turned off so far: ${killed(result)}.` : ''),
+            retry,
+            'Open in Flagsmith',
+          );
+          if (pick === retry) {
+            await killSwitch({ key: feature.name, environmentKey: env.api_key });
+          } else if (pick) {
+            await vscode.commands.executeCommand('flaglens.openInDashboard', { key: feature.name });
+          }
+          return;
+        }
+        done =
+          `Flagsmith confirms nobody in ${env.name} gets "${feature.name}" now (turned off: ${killed(result) || 'nothing new'}).` +
+          (result.pausedExperiment?.paused ? ` A/B test "${result.pausedExperiment.name}" is paused.` : '') +
+          (problems.length ? ` Not everything went through: ${problems.join('; ')}.` : '');
       }
       const choice = await vscode.window.showInformationMessage(
         answer === defaultOnly
@@ -325,12 +345,14 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     try {
       const result = await store.restoreAfterIncident(feature, env);
-      void vscode.window.showInformationMessage(
-        result.default || result.segments || result.identities
+      const problems = result.problems ?? [];
+      const message =
+        (result.default || result.segments || result.identities
           ? `"${feature.name}" is back on in ${env.name} for ${planText(result)}, as it was before the incident.` +
-            (result.pausedExperiment ? ` A/B test "${result.pausedExperiment.name}" is running again.` : '')
-          : `Nothing needed turning back on: "${feature.name}" was already back on in ${env.name}.`,
-      );
+            (result.pausedExperiment?.paused ? ` A/B test "${result.pausedExperiment.name}" is running again.` : '')
+          : `Nothing needed turning back on: "${feature.name}" was already back on in ${env.name}.`) +
+        (problems.length ? ` Not everything went through: ${problems.join('; ')}.` : '');
+      void (problems.length ? vscode.window.showWarningMessage(message) : vscode.window.showInformationMessage(message));
     } catch (err) {
       void vscode.window.showErrorMessage(`Flag Responder could not restore ${feature.name}: ${describe(err)}`);
     }
@@ -375,7 +397,10 @@ export function activate(context: vscode.ExtensionContext): void {
         store.environments.map(async (env) => {
           const f = (await client.evaluateFor(env, spec.identifier, spec.traits)).find((x) => x.feature.name === flag.name);
           if (!f) {
-            return `${env.name}: not served`;
+            // With "hide disabled flags" on, Flagsmith leaves a flag that is off out of the response.
+            return env.hide_disabled_flags ?? store.project?.hide_disabled_flags
+              ? `${env.name}: off (this environment hides disabled flags)`
+              : `${env.name}: not served (Flagsmith did not return this flag)`;
           }
           const value = f.feature_state_value !== null && f.feature_state_value !== '' ? ` with value "${f.feature_state_value}"` : '';
           const exp = f.metadata?.experiment;

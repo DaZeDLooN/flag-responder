@@ -16,6 +16,7 @@ import {
   idOf,
 } from './api';
 import { LiveDetail, isLive, liveDetailFrom } from './incident';
+import { killEverywhere, restoreEverywhere } from './incidentOps';
 import { changeVsAlert } from './timing';
 
 export interface SavedConnection {
@@ -297,12 +298,9 @@ export class FlagStore implements vscode.Disposable {
     const out = new Map<string, LiveDetail>();
     await Promise.all(
       latest
-        .filter((e) => e.type === 'UNHEALTHY' && e.environment !== null)
-        .map(async (e) => {
-          const env = this.environments.find((x) => x.id === e.environment);
-          if (!env) {
-            return;
-          }
+        .filter((e) => e.type === 'UNHEALTHY')
+        .flatMap((e) => this.eventEnvironments(e).map((env) => ({ e, env })))
+        .map(async ({ e, env }) => {
           try {
             out.set(`${env.api_key}:${e.feature}`, await this.readLiveDetail(client, env, e.feature));
           } catch (err) {
@@ -459,7 +457,10 @@ export class FlagStore implements vscode.Disposable {
     this.fire();
   }
 
-  /** Turns back on exactly what the kill switch turned off, then forgets the plan. */
+  /**
+   * Turns back on exactly what the kill switch turned off, then forgets the plan. The plan is kept
+   * only when a write failed for a reason that may pass, so the restore can be tried again.
+   */
   async restoreAfterIncident(feature: Feature, env: Environment): Promise<KillResult> {
     if (!this.client) {
       throw new Error('Not connected');
@@ -468,22 +469,17 @@ export class FlagStore implements vscode.Disposable {
     if (!plan) {
       throw new Error(`Nothing to restore for ${feature.name} in ${env.name}`);
     }
-    const raw = await this.client.restore(env, feature.id, plan);
-    const test = plan.pausedExperiment;
-    if (test?.trafficOff) {
-      await this.client.setExperimentTraffic(env, await this.client.getExperiment(env, test.id), true);
+    const outcome = await restoreEverywhere(this.client, env, feature.id, plan);
+    if (!outcome.retry) {
+      await this.saveRestorePlan(feature, env, undefined);
     }
-    if (test?.paused) {
-      await this.client.startExperiment(env, test.id);
-    }
-    await this.saveRestorePlan(feature, env, undefined);
     await this.refresh();
+    const test = outcome.pausedExperiment;
     const testLabel = test?.trafficOff ? [`A/B test "${test.name}"`] : [];
     return {
-      ...raw,
-      segments: raw.segments + testLabel.length,
-      segmentNames: [...raw.segmentNames.map((n) => this.segmentLabel(env, n)), ...testLabel],
-      pausedExperiment: test,
+      ...outcome,
+      segments: outcome.segments + testLabel.length,
+      segmentNames: [...outcome.segmentNames.map((n) => this.segmentLabel(env, n)), ...testLabel],
     };
   }
 
@@ -491,14 +487,29 @@ export class FlagStore implements vscode.Disposable {
   liveIncidents(): Incident[] {
     const out: Incident[] = [];
     for (const feature of this.features) {
+      const seen = new Set<number>();
       for (const event of this.unhealthyEvents(feature)) {
-        const environment = this.environmentById(event.environment);
-        if (environment && this.isLiveIn(feature, environment)) {
-          out.push({ feature, event, environment });
+        for (const environment of this.eventEnvironments(event)) {
+          if (!seen.has(environment.id) && this.isLiveIn(feature, environment)) {
+            seen.add(environment.id);
+            out.push({ feature, event, environment });
+          }
         }
       }
     }
     return out;
+  }
+
+  /**
+   * Where an alert applies: its own environment, or every environment when the alert carried no
+   * environment (a Prometheus rule without the flagsmith_environment label lands project-wide).
+   */
+  eventEnvironments(event: FeatureHealthEvent): Environment[] {
+    if (event.environment === null) {
+      return this.environments;
+    }
+    const env = this.environmentById(event.environment);
+    return env ? [env] : [];
   }
 
   environmentById(id: number | null): Environment | undefined {
@@ -528,34 +539,17 @@ export class FlagStore implements vscode.Disposable {
     if (!this.client) {
       throw new Error('Not connected');
     }
-    // An A/B test on the flag: pause it, so the broken period stays out of its results, and take
-    // its traffic away through the experiment's rollout (its override can't be written directly).
-    const experiment = this.experimentFor(feature, env);
-    let pausedExperiment: KillResult['pausedExperiment'];
-    if (experiment) {
-      const full = await this.client.getExperiment(env, experiment.id);
-      const paused = full.status === 'running';
-      if (paused) {
-        await this.client.pauseExperiment(env, full.id);
-      }
-      const trafficOff = !!full.experiment_rollout?.enabled;
-      if (trafficOff) {
-        await this.client.setExperimentTraffic(env, full, false);
-      }
-      if (paused || trafficOff) {
-        pausedExperiment = { id: full.id, name: full.name, paused, trafficOff };
-      }
-    }
-    const raw = await this.client.turnOffEverywhere(env, feature.id);
+    const raw = await killEverywhere(this.client, env, feature.id);
+    const pausedExperiment = raw.pausedExperiment;
     const testLabel = pausedExperiment?.trafficOff ? [`A/B test "${pausedExperiment.name}"`] : [];
     const result: KillResult = {
       ...raw,
       segments: raw.segments + testLabel.length,
       segmentNames: [...raw.segmentNames.map((n) => this.segmentLabel(env, n)), ...testLabel],
-      pausedExperiment,
     };
+    // Saved even after a partial kill, so the restore puts back exactly what did go off.
     if (result.default || result.segments || result.identities || pausedExperiment) {
-      await this.saveRestorePlan(feature, env, { ...result, at: new Date().toISOString() });
+      await this.saveRestorePlan(feature, env, { ...result, problems: undefined, testSegments: undefined, at: new Date().toISOString() });
     }
     await this.refresh();
     return result;

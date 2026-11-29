@@ -151,10 +151,10 @@ node seed.mjs
 
 </details>
 
-**3. Install Flag Responder.** Download `flag-responder-v0.7.1.vsix` from the [latest release](https://github.com/DaZeDLooN/flag-responder/releases/latest), then:
+**3. Install Flag Responder.** Download `flag-responder-v0.7.2.vsix` from the [latest release](https://github.com/DaZeDLooN/flag-responder/releases/latest), then:
 
 ```bash
-code --install-extension flag-responder-v0.7.1.vsix
+code --install-extension flag-responder-v0.7.2.vsix
 ```
 
 Or in VS Code: Extensions view, `...` menu, Install from VSIX. To build it yourself instead, see [Development](#development).
@@ -237,6 +237,8 @@ docs/            screenshots and CI examples
 - "Changed before the alert" uses the time the environment default last changed. It does not say who changed it.
 - Restore works from the VS Code workspace where the kill switch ran, which keeps the record of what was turned off.
 - A/B test results need events from your app: the Flagsmith SDKs send them with events enabled (for Node, `@flagsmith/nodejs` 9.1 or later). The demo's seed sends simulated shopper events instead.
+- Flag keys are found with patterns, not a parser, so a same-named call from another library (say `user.hasFeature("billing")`) is read as a Flagsmith flag check. Calls inside comments are listed but never reported as unknown flags.
+- The kill switch pauses every A/B test serving the flag, but restore remembers one per flag and environment; Flagsmith runs one test per flag at a time, so this only matters if that changes.
 - Setting names start with `flaglens.`, the project's earlier name, so existing settings keep working.
 - Flagsmith's Code References API currently accepts only `github` as the provider, so permalinks to other hosts may not resolve, although references still appear in Flagsmith.
 - The CLI needs network access to the Flagsmith instance, so a CI job checking a laptop-only instance will not reach it.
@@ -264,6 +266,32 @@ npm run dev         # open VS Code with Flag Responder loaded from source and th
 ```
 
 On Windows PowerShell, use `npm.cmd` if `npm` is blocked by the execution policy.
+
+## Testing
+
+Two layers, both run against the same kill switch and restore code the extension uses.
+
+**Unit tests** (`npm test`, 52 tests, run in CI) script Flagsmith's answers to cover the awkward cases: a write Flagsmith refuses halfway through a kill (the rest still goes off, and the failure is reported), versioned environments, an A/B test started a moment before the kill, Experimentation switched off, a test that was completed, deleted or resumed by hand before the restore, overrides deleted in between, flag calls left in comments, and traits like `zip=01234`.
+
+**Live end-to-end tests** run against your own self-hosted Flagsmith:
+
+```powershell
+cd extension; npm run compile; cd ../demo-app
+$env:FLAGSMITH_API_KEY="<organisation API key>"
+node e2e.mjs                 # or: node e2e.mjs "My project"
+```
+
+It creates two throwaway environments (one with feature versioning), `zz_e2e_` flags and a segment, runs 26 cases, then deletes everything it created. Your own flags are never written to. The cases check what Flagsmith actually serves to users afterwards, not just the API responses:
+
+| Area | Checked live |
+|---|---|
+| Kill switch | Default, segment and identity overrides all go off; anonymous, segment and identity users are all served off; each override keeps its value; a flag that is already off is left alone |
+| Restore | Exactly the earlier state comes back, values and multivariate splits included; skips an override deleted since; leaves a default someone turned back on by hand |
+| Versioned environments | All of the above again, through new versions |
+| A/B tests | The kill pauses the test and takes its traffic without touching its system segment; no user in the test gets the flag; restore copes with a test resumed or completed by hand |
+| Other | "Hide disabled flags" environments; alerts sent without an environment; a wrong API key; an address where nothing listens |
+
+Last run on Flagsmith 2.295.2: 26 passed. `node e2e.mjs --cleanup` removes anything left behind by an interrupted run.
 
 ## License
 

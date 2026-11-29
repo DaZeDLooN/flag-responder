@@ -84,19 +84,23 @@ export class FlagCodeLens implements vscode.CodeLensProvider {
           arguments: [{ key: ref.key }],
         }),
       );
+      // One lens per environment where the alert applies and the flag is still on.
+      const lensFor = new Set<number>();
       for (const e of this.store.unhealthyEvents(feature)) {
-        const hurt = this.store.environmentById(e.environment);
-        if (!hurt || !this.store.isLiveIn(feature, hurt)) {
-          continue;
+        for (const hurt of this.store.eventEnvironments(e)) {
+          if (lensFor.has(hurt.id) || !this.store.isLiveIn(feature, hurt)) {
+            continue;
+          }
+          lensFor.add(hurt.id);
+          const why = reasonText(e);
+          lenses.push(
+            new vscode.CodeLens(range, {
+              title: `$(flame) Unhealthy in ${hurt.name}${why ? `: ${why.length > 60 ? why.slice(0, 59) + '…' : why}` : ''} — turn off in ${hurt.name}`,
+              command: 'flaglens.killSwitch',
+              arguments: [{ key: ref.key, environmentKey: hurt.api_key }],
+            }),
+          );
         }
-        const why = reasonText(e);
-        lenses.push(
-          new vscode.CodeLens(range, {
-            title: `$(flame) Unhealthy in ${hurt.name}${why ? `: ${why.length > 60 ? why.slice(0, 59) + '…' : why}` : ''} — turn off in ${hurt.name}`,
-            command: 'flaglens.killSwitch',
-            arguments: [{ key: ref.key, environmentKey: hurt.api_key }],
-          }),
-        );
       }
       for (const env of this.store.environments) {
         const plan = this.store.restorePlan(feature, env);
@@ -321,10 +325,7 @@ export class FlagDiagnostics implements vscode.Disposable {
       } else if (feature && this.store.isUnhealthy(feature)) {
         const events = this.store.unhealthyEvents(feature);
         const envs = [...new Set(events.map((e) => this.store.environmentName(e.environment)))];
-        const live = events.some((e) => {
-          const env = this.store.environmentById(e.environment);
-          return !!env && this.store.isLiveIn(feature, env);
-        });
+        const live = events.some((e) => this.store.eventEnvironments(e).some((env) => this.store.isLiveIn(feature, env)));
         const why = events.map(reasonText).filter(Boolean)[0];
         const d = new vscode.Diagnostic(
           ref.range,

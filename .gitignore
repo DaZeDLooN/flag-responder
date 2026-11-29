@@ -13,3 +13,6 @@ out/
 *.log
 .DS_Store
 Thumbs.db
+
+# Live end-to-end test output
+demo-app/e2e-results.json
