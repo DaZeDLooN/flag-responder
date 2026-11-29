@@ -242,3 +242,20 @@ test('restore leaves the default alone when the kill switch did not touch it', a
   const writes = calls.filter((c) => c.method !== 'GET');
   assert.deepEqual(writes.map((c) => `${c.method} ${c.url.replace(API, '')}`), ['PUT /features/featurestates/22/']);
 });
+
+test('the kill switch leaves an A/B test override to the experiment API (Flagsmith answers 409 to direct writes)', async () => {
+  const withTest = {
+    results: [...allStates.results, { id: 25, feature: 3, enabled: true, feature_segment: 13, identity: null, feature_state_value: value }],
+    next: null,
+  };
+  const calls = script((c) => {
+    if (c.url.includes('/feature-segments/')) {
+      return [200, { results: [...links.results, { id: 13, segment: 42, segment_name: 'experiment-3-rollout' }], next: null }];
+    }
+    return c.method === 'GET' ? [200, withTest] : [200, {}];
+  });
+  const result = await new FlagsmithClient(API, 'k').turnOffEverywhere(normal, 3);
+  const writes = calls.filter((c) => c.method !== 'GET').map((c) => c.url.replace(API, ''));
+  assert.ok(!writes.includes('/features/featurestates/25/'), 'never writes the experiment override');
+  assert.deepEqual(result.segmentNames, ['beta']);
+});

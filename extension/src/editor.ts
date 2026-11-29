@@ -66,7 +66,7 @@ export class FlagCodeLens implements vscode.CodeLensProvider {
       const on = !!state?.enabled;
       lenses.push(
         new vscode.CodeLens(range, {
-          title: `${on ? '$(pass-filled)' : '$(circle-large-outline)'} ${ref.key}: ${on ? 'on' : 'off'} in ${env.name} — toggle`,
+          title: `${on ? '$(pass-filled)' : '$(circle-large-outline)'} ${ref.key}: ${on ? 'on' : 'off'} ${overrideNote(this.store.overridesFor(feature, env)) ? 'by default ' : ''}in ${env.name}${overrideNote(this.store.overridesFor(feature, env))} — toggle`,
           command: 'flaglens.toggle',
           arguments: [{ key: ref.key, environmentKey: env.api_key }],
         }),

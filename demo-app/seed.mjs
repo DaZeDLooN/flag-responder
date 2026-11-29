@@ -177,7 +177,18 @@ async function seedExperiment(env, feature) {
     });
     console.log('created A/B test "One-page checkout" (50% of Production shoppers, classic vs one_page)');
   }
-  if (experiment.status !== 'running') {
+  // Re-seeding resets the demo: the test gets its traffic back (a kill switch may have taken it) and runs.
+  const full = await api('GET', `/environments/${env.api_key}/experiments/${experiment.id}/`);
+  const rollout = full.experiment_rollout;
+  if (rollout && !rollout.enabled) {
+    await api('PATCH', `/environments/${env.api_key}/experiments/${experiment.id}/rollout/`, {
+      enabled: true,
+      rollout_percentage: rollout.rollout_percentage,
+      feature_state_value: rollout.feature_state_value,
+      multivariate_feature_state_values: rollout.multivariate_feature_state_values,
+    });
+  }
+  if (full.status !== 'running') {
     await api('POST', `/environments/${env.api_key}/experiments/${experiment.id}/start/`);
     console.log('A/B test "One-page checkout" is running');
   }

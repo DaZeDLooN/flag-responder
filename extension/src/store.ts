@@ -469,18 +469,22 @@ export class FlagStore implements vscode.Disposable {
       throw new Error(`Nothing to restore for ${feature.name} in ${env.name}`);
     }
     const raw = await this.client.restore(env, feature.id, plan);
-    let resumed: KillResult['pausedExperiment'];
-    if (plan.pausedExperiment) {
-      try {
-        await this.client.startExperiment(env, plan.pausedExperiment.id);
-        resumed = plan.pausedExperiment;
-      } catch (err) {
-        this.log.appendLine(`[${new Date().toISOString()}] Could not resume experiment ${plan.pausedExperiment.id}: ${describe(err)}`);
-      }
+    const test = plan.pausedExperiment;
+    if (test?.trafficOff) {
+      await this.client.setExperimentTraffic(env, await this.client.getExperiment(env, test.id), true);
+    }
+    if (test?.paused) {
+      await this.client.startExperiment(env, test.id);
     }
     await this.saveRestorePlan(feature, env, undefined);
     await this.refresh();
-    return { ...raw, segmentNames: raw.segmentNames.map((n) => this.segmentLabel(env, n)), pausedExperiment: resumed };
+    const testLabel = test?.trafficOff ? [`A/B test "${test.name}"`] : [];
+    return {
+      ...raw,
+      segments: raw.segments + testLabel.length,
+      segmentNames: [...raw.segmentNames.map((n) => this.segmentLabel(env, n)), ...testLabel],
+      pausedExperiment: test,
+    };
   }
 
   /** Unhealthy flags that are still switched on where the alert fired: the ones that hurt users now. */
@@ -524,19 +528,32 @@ export class FlagStore implements vscode.Disposable {
     if (!this.client) {
       throw new Error('Not connected');
     }
-    // Pause a running A/B test first, so the broken period stays out of its results.
+    // An A/B test on the flag: pause it, so the broken period stays out of its results, and take
+    // its traffic away through the experiment's rollout (its override can't be written directly).
     const experiment = this.experimentFor(feature, env);
     let pausedExperiment: KillResult['pausedExperiment'];
-    if (experiment?.status === 'running') {
-      try {
-        await this.client.pauseExperiment(env, experiment.id);
-        pausedExperiment = { id: experiment.id, name: experiment.name };
-      } catch (err) {
-        this.log.appendLine(`[${new Date().toISOString()}] Could not pause experiment ${experiment.id}: ${describe(err)}`);
+    if (experiment) {
+      const full = await this.client.getExperiment(env, experiment.id);
+      const paused = full.status === 'running';
+      if (paused) {
+        await this.client.pauseExperiment(env, full.id);
+      }
+      const trafficOff = !!full.experiment_rollout?.enabled;
+      if (trafficOff) {
+        await this.client.setExperimentTraffic(env, full, false);
+      }
+      if (paused || trafficOff) {
+        pausedExperiment = { id: full.id, name: full.name, paused, trafficOff };
       }
     }
     const raw = await this.client.turnOffEverywhere(env, feature.id);
-    const result: KillResult = { ...raw, segmentNames: raw.segmentNames.map((n) => this.segmentLabel(env, n)), pausedExperiment };
+    const testLabel = pausedExperiment?.trafficOff ? [`A/B test "${pausedExperiment.name}"`] : [];
+    const result: KillResult = {
+      ...raw,
+      segments: raw.segments + testLabel.length,
+      segmentNames: [...raw.segmentNames.map((n) => this.segmentLabel(env, n)), ...testLabel],
+      pausedExperiment,
+    };
     if (result.default || result.segments || result.identities || pausedExperiment) {
       await this.saveRestorePlan(feature, env, { ...result, at: new Date().toISOString() });
     }

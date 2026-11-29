@@ -86,8 +86,13 @@ export interface KillResult {
   segmentIds: number[];
   segmentNames: string[];
   identityIds: number[];
-  /** An A/B test the kill switch paused, to resume on restore. */
-  pausedExperiment?: { id: number; name: string };
+  /** An A/B test the kill switch paused and/or took traffic away from, to put back on restore. */
+  pausedExperiment?: { id: number; name: string; paused: boolean; trafficOff: boolean };
+}
+
+/** Flagsmith Experimentation serves a test through a system segment named "experiment-<id>-rollout". */
+export function isExperimentSegment(link: FeatureSegment | undefined): boolean {
+  return !!link && /^experiment-\d+-rollout$/.test(link.segment_name ?? '');
 }
 
 function isIdentityState(s: FeatureState): boolean {
@@ -109,6 +114,7 @@ export interface Experiment {
   experiment_rollout?: {
     enabled: boolean;
     rollout_percentage: number;
+    feature_state_value?: unknown;
     multivariate_feature_state_values?: { multivariate_feature_option: number; percentage_allocation: number }[];
   };
   started_at?: string | null;
@@ -388,10 +394,12 @@ export class FlagsmithClient {
     knownLinks?: FeatureSegment[],
   ): Promise<KillResult> {
     const identities = targets.filter((s) => isIdentityState(s));
-    const segments = targets.filter((s) => isSegmentState(s));
+    const anySegments = targets.filter((s) => isSegmentState(s));
     const fallback = targets.find((s) => !isIdentityState(s) && !isSegmentState(s));
-    const links = segments.length ? (knownLinks ?? (await this.listFeatureSegments(env.id, featureId))) : [];
+    const links = anySegments.length ? (knownLinks ?? (await this.listFeatureSegments(env.id, featureId))) : [];
     const linkOf = new Map(links.map((l) => [l.id, l]));
+    // An A/B test's override sits on a system segment that only the experiment API may change.
+    const segments = anySegments.filter((s) => !isExperimentSegment(linkOf.get(idOf(s.feature_segment)!)));
 
     if (env.use_v2_feature_versioning) {
       // Versioned environments change the default and segment overrides through one new version.
@@ -463,6 +471,27 @@ export class FlagsmithClient {
       `/environments/${env.api_key}/experiments/${id}/results/`,
     );
     return data.results?.payload ? { as_of: data.results.as_of, metrics: data.results.payload.metrics } : undefined;
+  }
+
+  getExperiment(env: Environment, id: number): Promise<Experiment> {
+    return this.request('GET', `/environments/${env.api_key}/experiments/${id}/`);
+  }
+
+  /**
+   * Turns an experiment's traffic on or off. Its override lives on a system segment that Flagsmith
+   * only lets the experiment's rollout endpoint change (a direct write answers 409).
+   */
+  async setExperimentTraffic(env: Environment, experiment: Experiment, enabled: boolean): Promise<void> {
+    const r = experiment.experiment_rollout;
+    if (!r) {
+      throw new Error(`Experiment ${experiment.id} has no rollout`);
+    }
+    await this.request('PATCH', `/environments/${env.api_key}/experiments/${experiment.id}/rollout/`, {
+      enabled,
+      rollout_percentage: r.rollout_percentage,
+      feature_state_value: r.feature_state_value,
+      multivariate_feature_state_values: r.multivariate_feature_state_values ?? [],
+    });
   }
 
   /** Pausing stops new users counting towards the results. It does not change who gets the flag. */
