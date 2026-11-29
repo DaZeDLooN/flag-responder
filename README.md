@@ -8,7 +8,7 @@ When monitoring says a feature is broken, Flag Responder puts the alert on the `
 
 It is built for self-hosted, open-source Flagsmith, which the quick start runs for you with Docker.
 
-**Jump to:** [Quick start](#quick-start-about-5-minutes) · [Try the demo](#try-the-demo) · [How Flagsmith is used](#how-flagsmith-is-used) · [CLI and CI](#cli-and-ci) · [Troubleshooting](#troubleshooting)
+**Jump to:** [Quick start](#quick-start-about-5-minutes) · [Try the demo](#try-the-demo) · [How Flagsmith is used](#how-flagsmith-is-used) · [CLI and CI](#cli-and-ci) · [Testing](#testing) · [Troubleshooting](#troubleshooting)
 
 ![Flag Responder showing flag state above each flag check, a stale flag and a missing flag](docs/images/overview.png)
 
@@ -178,7 +178,7 @@ The incident steps run scripts that need the key in your terminal; `setup.mjs` p
 | Run `node simulate-incident.mjs unhealthy` in `demo-app` | Within 15 seconds: notification, red status bar, red line and a 🔥 "turn off in Production" lens. `new_checkout` is off by default in Production but on for the `internal_staff` segment, and Flag Responder counts that as live |
 | Click the 🔥 lens | The dialog quotes the alert, says when the flag last changed, shows "Still on for segment internal_staff and A/B test "One-page checkout"", and says the test will be paused |
 | Confirm "Turn off for everyone in Production" | "Flagsmith confirms nobody in Production gets new_checkout now", and the A/B test is paused. **Check a user** `priya@example.com` now says off |
-| Run `node simulate-incident.mjs healthy` | Within 15 seconds: "healthy again" with **Turn those back on…**. Confirm it: `internal_staff` and the A/B test's shoppers get the flag again and the test is running, exactly as before the incident |
+| Run `node simulate-incident.mjs healthy` | Within 15 seconds: "healthy again", and the line above the check says "Kill switch turned this off in Production — turn back on for segment internal_staff and A/B test …". Click it and confirm: `internal_staff` and the A/B test's shoppers get the flag again and the test is running, exactly as before the incident |
 | Hover `new_checkout`, click **Alert rule**, choose Production | A YAML tab with a Prometheus rule and Alertmanager receiver for that flag, also on your clipboard |
 | Click the cloud icon in the Code audit view | Code references published; open the flag in Flagsmith to see them |
 
