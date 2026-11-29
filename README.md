@@ -8,6 +8,8 @@ When monitoring says a feature is broken, Flag Responder puts the alert on the `
 
 It is built for self-hosted, open-source Flagsmith, which the quick start runs for you with Docker.
 
+**▶ Watch the demo (about 3 minutes):** [youtu.be/pnM0yXy3pho](https://youtu.be/pnM0yXy3pho), covering an incident end to end: alert on the code, kill switch with an A/B test, Flagsmith's confirmation, and exact restore.
+
 New to feature flags, or want the long version? The [wiki](https://github.com/DaZeDLooN/flag-responder/wiki) explains it from zero with diagrams, and the [interactive explainer](https://dazedloon.github.io/flag-responder/explainer/) lets you break a feature and try the kill switch in your browser.
 
 **Jump to:** [Quick start](#quick-start-about-5-minutes) · [Try the demo](#try-the-demo) · [How Flagsmith is used](#how-flagsmith-is-used) · [CLI and CI](#cli-and-ci) · [Testing](#testing) · [Troubleshooting](#troubleshooting)
