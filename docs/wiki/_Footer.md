@@ -1,0 +1,1 @@
+[Repository](https://github.com/DaZeDLooN/flag-responder) · [Latest release](https://github.com/DaZeDLooN/flag-responder/releases/latest) · [Report an issue](https://github.com/DaZeDLooN/flag-responder/issues) · Wiki sources live in [`docs/wiki`](https://github.com/DaZeDLooN/flag-responder/tree/master/docs/wiki): edit them there and republish.

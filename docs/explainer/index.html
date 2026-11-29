@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Who is still on the broken code? · Flag Responder explainer</title>
+<meta name="description" content="An interactive explainer: why turning a Flagsmith flag off is harder than it looks, and what Flag Responder's kill switch and restore do.">
+<style>
+  :root {
+    --bg: #f7f6f3; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e1dc;
+    --on: #d9480f; --on-soft: #fde8dc; --off: #2f7d4f; --off-soft: #e3f2e8; --accent: #3b5bdb; --accent-soft: #e7ecfd;
+    --warn: #b7791f; --warn-soft: #fdf3dc; --radius: 12px;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151517; --panel: #1f1f23; --ink: #ececef; --muted: #a0a0a8; --line: #33333a;
+      --on: #ff8a4c; --on-soft: #3a2418; --off: #5cc48a; --off-soft: #16301f; --accent: #8ea6ff; --accent-soft: #1f2747;
+      --warn: #f0b44c; --warn-soft: #3a2e14; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.5; }
+  main { max-width: 1120px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 1.7rem; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0 0 22px; max-width: 760px; }
+  .grid { display: grid; grid-template-columns: 300px 1fr; gap: 18px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+  .panel h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 10px; }
+  .rule { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; transition: background .25s, border-color .25s; }
+  .rule.is-on { background: var(--on-soft); border-color: color-mix(in srgb, var(--on) 35%, var(--line)); }
+  .rule .name { font-weight: 600; font-size: 0.95rem; }
+  .rule .who { font-size: 0.8rem; color: var(--muted); }
+  .rule .tag { font-size: 0.72rem; padding: 1px 7px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); margin-left: 6px; font-weight: 600; }
+  .switch { position: relative; width: 44px; height: 24px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; background: var(--line); border-radius: 99px; cursor: pointer; transition: background .2s; }
+  .slider::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: transform .2s; }
+  .switch input:checked + .slider { background: var(--on); }
+  .switch input:checked + .slider::before { transform: translateX(20px); }
+  .switch input:focus-visible + .slider { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .count { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+  .count .big { font-size: 2.4rem; font-weight: 700; color: var(--on); font-variant-numeric: tabular-nums; transition: color .3s; }
+  .count .big.zero { color: var(--off); }
+  .people { display: grid; grid-template-columns: repeat(10, 1fr); gap: 8px; }
+  .person { aspect-ratio: 1; border-radius: 10px; border: 2px solid transparent; background: var(--off-soft); color: var(--off); display: grid; place-items: center; font-size: 0.72rem; font-weight: 700; cursor: pointer; transition: background .3s, color .3s, transform .15s; position: relative; }
+  .person.on { background: var(--on-soft); color: var(--on); }
+  .person:hover { transform: translateY(-2px); }
+  .person.selected { border-color: var(--accent); }
+  .person .kind { position: absolute; bottom: 2px; font-size: 0.55rem; font-weight: 600; opacity: .8; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.8rem; color: var(--muted); margin-top: 12px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .steps { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 12px; }
+  button.step { font: inherit; font-size: 0.9rem; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; transition: background .2s, border-color .2s, opacity .2s; }
+  button.step:hover:not(:disabled) { border-color: var(--accent); }
+  button.step.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.step:disabled { opacity: .45; cursor: default; }
+  .story { min-height: 92px; padding: 14px 16px; border-radius: 10px; background: var(--accent-soft); border-left: 4px solid var(--accent); }
+  .story.alert { background: var(--on-soft); border-left-color: var(--on); }
+  .story.good { background: var(--off-soft); border-left-color: var(--off); }
+  .story strong { display: block; margin-bottom: 4px; }
+  .path { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; font-size: 0.82rem; }
+  .node { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); background: var(--panel); }
+  .node.hit { border-color: var(--accent); color: var(--ink); background: var(--accent-soft); font-weight: 600; }
+  .node.res-on { border-color: var(--on); color: var(--on); background: var(--on-soft); font-weight: 700; }
+  .node.res-off { border-color: var(--off); color: var(--off); background: var(--off-soft); font-weight: 700; }
+  .arrow { color: var(--muted); }
+  .log { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; color: var(--muted); margin-top: 10px; white-space: pre-wrap; }
+  footer { margin-top: 28px; font-size: 0.85rem; color: var(--muted); }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Who is still on the broken code?</h1>
+  <p class="lede">A flag in Flagsmith can be <b>off</b> on the main switch and still <b>on</b> for some people, through a segment override, an identity override or an A/B test. Play with the rules, break the feature, and compare flipping the main switch with Flag Responder's kill switch.</p>
+
+  <div class="grid">
+    <section class="panel" aria-labelledby="rules-h">
+      <h2 id="rules-h">new_checkout in Production</h2>
+      <div id="rules"></div>
+      <p class="who" style="font-size:.8rem;color:var(--muted);margin:10px 0 0">Flagsmith checks these from top to bottom and uses the first one that applies to a user. Flip them to see who gets the new checkout.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="people-h">
+      <h2 id="people-h">40 users right now</h2>
+      <div class="count"><span class="big" id="count">0</span><span id="count-label">users get the new checkout</span></div>
+      <div class="people" id="people" role="list"></div>
+      <div class="legend">
+        <span><span class="dot" style="background:var(--on)"></span>gets the new checkout</span>
+        <span><span class="dot" style="background:var(--off)"></span>classic checkout</span>
+        <span>Letters: <b>ID</b> identity override · <b>S</b> staff · <b>T</b> in the A/B test · blank: everyone else</span>
+      </div>
+
+      <div class="steps">
+        <button class="step primary" id="b-break">1. The new checkout breaks</button>
+        <button class="step" id="b-main" disabled>2. Flip the main switch</button>
+        <button class="step" id="b-kill" disabled>3. Flag Responder kill switch</button>
+        <button class="step" id="b-restore" disabled>4. Alert clears: restore</button>
+        <button class="step" id="b-reset">Reset</button>
+      </div>
+      <div class="story" id="story" aria-live="polite"><strong>Click a user to see how Flagsmith decides.</strong>Or start the story with step 1.</div>
+      <div class="path" id="path" aria-label="Flagsmith's decision for the selected user"></div>
+      <div class="log" id="log"></div>
+    </section>
+  </div>
+
+  <footer>
+    Part of <a href="https://github.com/DaZeDLooN/flag-responder">Flag Responder</a>, a VS Code extension for self-hosted Flagsmith.
+    Read more in the <a href="https://github.com/DaZeDLooN/flag-responder/wiki/How-the-Kill-Switch-Works">wiki: How the Kill Switch Works</a>.
+    A simplified model: real A/B tests split by a stable hash of the user, and Flagsmith may have more rules.
+  </footer>
+</main>
+
+<script>
+(() => {
+  // The flag's rules, in Flagsmith's order: identity override, segment overrides (the A/B test is
+  // served through a hidden segment), then the environment default.
+  const RULES = [
+    { id: 'identity', name: 'Identity override', who: 'Alex only', on: true },
+    { id: 'staff', name: 'Segment override: internal_staff', who: '4 staff (email ends @example.com)', on: true },
+    { id: 'test', name: 'A/B test "One-page checkout"', who: 'half of shoppers; half of them get the new checkout', on: true, hidden: true },
+    { id: 'default', name: 'Default (main switch)', who: 'everyone else', on: false },
+  ];
+  const rules = Object.fromEntries(RULES.map((r) => [r.id, r]));
+  const SHORT = { identity: 'identity override (Alex)', staff: 'segment internal_staff', test: 'A/B test', default: 'default' };
+
+  // 40 users: Alex, 4 staff, 18 shoppers in the test (9 variant, 9 control), 17 other shoppers.
+  const people = [];
+  people.push({ name: 'Alex', kind: 'ID', identity: true });
+  ['Priya', 'Omar', 'Lena', 'Kai'].forEach((n) => people.push({ name: n, kind: 'S', staff: true }));
+  for (let i = 1; i <= 18; i++) people.push({ name: `Shopper ${i}`, kind: 'T', inTest: true, variant: i % 2 === 1 });
+  for (let i = 19; i <= 35; i++) people.push({ name: `Shopper ${i}`, kind: '' });
+
+  let selected = null;
+  let phase = 'normal'; // normal → broken → killed → restored
+  let plan = null; // what the kill switch turned off
+  let testPaused = false;
+
+  /** Flagsmith's decision for one user: the path taken and the result. */
+  function decide(p) {
+    const path = [];
+    path.push({ label: 'Identity override?', hit: !!p.identity && rules.identity.on });
+    if (p.identity && rules.identity.on) return { path, on: true, why: 'Alex has an identity override that is on' };
+    if (p.identity && !rules.identity.on) path[0].note = 'off';
+    path.push({ label: 'In internal_staff?', hit: !!p.staff });
+    if (p.staff) {
+      return rules.staff.on
+        ? { path, on: true, why: 'staff match the internal_staff segment, whose override is on' }
+        : { path, on: false, why: 'the internal_staff override is off' };
+    }
+    path.push({ label: 'In the A/B test?', hit: !!p.inTest && rules.test.on });
+    if (p.inTest && rules.test.on) {
+      return p.variant
+        ? { path, on: true, why: 'in the A/B test, in the one-page variant' }
+        : { path, on: false, why: 'in the A/B test, in the classic control group' };
+    }
+    path.push({ label: 'Default', hit: true });
+    return { path, on: rules.default.on, why: rules.default.on ? 'nothing more specific applies, and the default is on' : 'nothing more specific applies, and the default is off' };
+  }
+
+  const $ = (id) => document.getElementById(id);
+
+  function renderRules() {
+    $('rules').innerHTML = '';
+    for (const r of RULES) {
+      const div = document.createElement('div');
+      div.className = 'rule' + (r.on ? ' is-on' : '');
+      const label = r.id === 'test' && testPaused ? ' <span class="tag">paused</span>' : r.hidden ? ' <span class="tag">hidden segment</span>' : '';
+      div.innerHTML = `<div><div class="name">${r.name}${label}</div><div class="who">${r.who}</div></div>
+        <label class="switch"><input type="checkbox" ${r.on ? 'checked' : ''} aria-label="${r.name} on"><span class="slider"></span></label>`;
+      div.querySelector('input').addEventListener('change', (e) => { r.on = e.target.checked; render(); });
+      $('rules').appendChild(div);
+    }
+  }
+
+  function renderPeople() {
+    const box = $('people');
+    box.innerHTML = '';
+    let count = 0;
+    people.forEach((p, i) => {
+      const d = decide(p);
+      if (d.on) count++;
+      const el = document.createElement('button');
+      el.className = 'person' + (d.on ? ' on' : '') + (selected === i ? ' selected' : '');
+      el.setAttribute('role', 'listitem');
+      el.setAttribute('aria-label', `${p.name}: ${d.on ? 'new checkout' : 'classic checkout'}`);
+      el.title = p.name;
+      el.innerHTML = `${p.name.startsWith('Shopper') ? p.name.slice(8) : p.name.slice(0, 2)}<span class="kind">${p.kind}</span>`;
+      el.addEventListener('click', () => { selected = i; render(); explain(p); });
+      box.appendChild(el);
+    });
+    const big = $('count');
+    big.textContent = count;
+    big.classList.toggle('zero', count === 0);
+    $('count-label').textContent = phase === 'normal' || phase === 'restored'
+      ? 'users get the new checkout'
+      : 'users are on the broken checkout';
+    return count;
+  }
+
+  function explain(p) {
+    const d = decide(p);
+    const path = $('path');
+    path.innerHTML = '';
+    d.path.forEach((n, i) => {
+      if (i) path.insertAdjacentHTML('beforeend', '<span class="arrow">→</span>');
+      path.insertAdjacentHTML('beforeend', `<span class="node${n.hit ? ' hit' : ''}">${n.label} ${n.hit ? 'yes' : 'no'}</span>`);
+    });
+    path.insertAdjacentHTML('beforeend', `<span class="arrow">→</span><span class="node ${d.on ? 'res-on' : 'res-off'}">${d.on ? 'new checkout' : 'classic'}</span>`);
+    if (phase === 'normal') story('', `${p.name}: ${d.on ? 'gets the new checkout' : 'gets the classic checkout'}`, `Because ${d.why}.`);
+  }
+
+  function story(kind, title, text) {
+    const s = $('story');
+    s.className = 'story' + (kind ? ` ${kind}` : '');
+    s.innerHTML = `<strong>${title}</strong>${text}`;
+  }
+
+  function stillOn() {
+    return RULES.filter((r) => r.on).map((r) => (r.id === 'default' ? 'the default' : r.id === 'staff' ? 'segment internal_staff' : r.id === 'identity' ? '1 identity override (Alex)' : 'A/B test "One-page checkout"'));
+  }
+
+  function render() { renderRules(); const n = renderPeople(); if (selected !== null) { const p = people[selected]; const d = decide(p); const keep = phase !== 'normal'; if (keep) { /* keep story */ } explainPathOnly(p); } return n; }
+  function explainPathOnly(p) { const saved = $('story').innerHTML; const cls = $('story').className; explain(p); $('story').innerHTML = saved; $('story').className = cls; }
+
+  function setButtons() {
+    $('b-break').disabled = phase !== 'normal' && phase !== 'restored';
+    $('b-main').disabled = phase !== 'broken';
+    $('b-kill').disabled = phase !== 'broken';
+    $('b-restore').disabled = phase !== 'killed';
+  }
+
+  $('b-break').addEventListener('click', () => {
+    phase = 'broken';
+    const n = render();
+    story('alert', '🔥 Monitoring: new_checkout is unhealthy in Production', n
+      ? `Checkout errors are at 12%. <b>${n} users</b> are on the broken checkout, through: ${stillOn().join(', ')}.`
+      : 'Nobody is on the new checkout right now, so nobody is affected. Turn some rules on and try again.');
+    $('log').textContent = 'Feature Health event: UNHEALTHY · new_checkout · Production';
+    setButtons();
+  });
+
+  $('b-main').addEventListener('click', () => {
+    const was = rules.default.on;
+    rules.default.on = false;
+    const n = render();
+    story('alert', was ? 'The main switch is now off…' : 'The main switch was already off. Nothing changed.',
+      n ? `<b>${n} users are still on the broken checkout</b>, because overrides and the A/B test come before the default: ${stillOn().join(', ')}. This is what flipping the dashboard's main switch does.`
+        : 'That was enough this time, because only the default was on.');
+    $('log').textContent += '\nDashboard: default → off';
+    setButtons();
+  });
+
+  $('b-kill').addEventListener('click', () => {
+    const on = stillOn();
+    plan = RULES.filter((r) => r.on).map((r) => r.id);
+    const testWasOn = rules.test.on;
+    RULES.forEach((r) => { r.on = false; });
+    testPaused = testWasOn;
+    phase = 'killed';
+    render();
+    story('good', 'Flagsmith confirms nobody in Production gets new_checkout now',
+      on.length ? `Flag Responder asked Flagsmith who still gets the flag (${on.join(', ')}), turned off all of it in one confirmed step${testWasOn ? ', took the A/B test\'s traffic away and paused the test, so the broken period stays out of its results' : ''}, then read the flag back to check. No deploy.`
+        : 'Nothing was on, so there was nothing to turn off.');
+    $('log').textContent += `\nKill switch: turned off ${plan.length ? plan.map((id) => SHORT[id]).join(', ') : 'nothing'}${testWasOn ? ' · A/B test paused' : ''}\nRead-back: nobody gets new_checkout`;
+    setButtons();
+  });
+
+  $('b-restore').addEventListener('click', () => {
+    (plan || []).forEach((id) => { rules[id].on = true; });
+    const resumed = testPaused;
+    testPaused = false;
+    phase = 'restored';
+    const n = render();
+    story('good', 'Back to how it was before the incident',
+      `The fix shipped and the alert cleared. Flag Responder turned back on exactly what it turned off (${(plan || []).length ? plan.map((id) => rules[id].name).join(', ') : 'nothing'}), and nothing else${resumed ? '. The A/B test is running again' : ''}. <b>${n} users</b> get the new checkout again.`);
+    $('log').textContent += `\nFeature Health event: HEALTHY\nRestore: turned back on ${(plan || []).map((id) => SHORT[id]).join(', ') || 'nothing'}${resumed ? ' · A/B test resumed' : ''}`;
+    plan = null;
+    setButtons();
+  });
+
+  $('b-reset').addEventListener('click', () => {
+    RULES.forEach((r) => { r.on = r.id !== 'default'; });
+    phase = 'normal'; plan = null; testPaused = false; selected = null;
+    $('path').innerHTML = ''; $('log').textContent = '';
+    render();
+    story('', 'Click a user to see how Flagsmith decides.', 'Or start the story with step 1.');
+    setButtons();
+  });
+
+  render();
+  setButtons();
+})();
+</script>
+</body>
+</html>
