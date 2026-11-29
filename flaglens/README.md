@@ -8,6 +8,7 @@ Community extension, not affiliated with Flagsmith.
 
 - **Alert-to-line kill switch.** When a Feature Health provider (Grafana, Alertmanager or any webhook) marks a flag unhealthy, FlagLens flags the line that checks it, turns the status bar red and says when the flag last changed relative to the alert. One confirmed click turns the flag off for everyone in that environment: the default and every segment and identity override that is on.
 - **Incident summary.** Copy a Markdown brief with the alert, who still gets the flag, when it last changed and permalinks to every line that reads it.
+- **Alert rules in one click.** Create a Prometheus alerting rule and Alertmanager receiver for any flag and environment, with the labels and webhook URL Flagsmith Feature Health expects. FlagLens sets up the Feature Health provider if the project has none.
 - **Flag state above every flag check.** A code lens shows whether the flag is on in your current environment, with a one-click toggle and a summary across all environments.
 - **Catches the silent-fallback bug.** If code checks a flag key that does not exist in Flagsmith, the SDK quietly returns "off". FlagLens underlines it, suggests the closest real key and can create the flag for you.
 - **Hover for the full picture.** Every environment's state, value and override counts, tags, the number of references in your workspace and a link to the dashboard.

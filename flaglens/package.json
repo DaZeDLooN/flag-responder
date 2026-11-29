@@ -2,7 +2,7 @@
   "name": "flaglens",
   "displayName": "FlagLens for Flagsmith",
   "description": "See, audit and toggle your self-hosted Flagsmith flags without leaving VS Code. Community extension.",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "publisher": "lionelserrao",
   "license": "MIT",
   "repository": {
@@ -70,6 +70,12 @@
         "title": "Show unhealthy flags",
         "category": "FlagLens",
         "icon": "$(flame)"
+      },
+      {
+        "command": "flaglens.copyAlertRule",
+        "title": "Create a Prometheus alert rule for a flag",
+        "category": "FlagLens",
+        "icon": "$(bell)"
       },
       {
         "command": "flaglens.copyIncidentSummary",
@@ -195,6 +201,11 @@
           "group": "1_flag"
         },
         {
+          "command": "flaglens.copyAlertRule",
+          "when": "viewItem == flag",
+          "group": "1_flag"
+        },
+        {
           "command": "flaglens.createFlag",
           "when": "viewItem == missingKey",
           "group": "inline"
@@ -228,6 +239,10 @@
         {
           "command": "flaglens.copyIncidentSummary",
           "when": "false"
+        },
+        {
+          "command": "flaglens.copyAlertRule",
+          "when": "flaglens.connected"
         }
       ]
     },

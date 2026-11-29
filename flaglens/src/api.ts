@@ -284,6 +284,16 @@ export class FlagsmithClient {
     await this.request('PATCH', `/environments/${env.api_key}/featurestates/${state.id}/`, { enabled });
   }
 
+  /** Feature Health providers of a project, each with its webhook URL. */
+  listHealthProviders(projectId: number): Promise<{ name: string; webhook_url: string }[]> {
+    return this.list<{ name: string; webhook_url: string }>(`/projects/${projectId}/feature-health/providers/`);
+  }
+
+  /** Creates a Feature Health provider. "Grafana" accepts Prometheus Alertmanager webhooks. */
+  createHealthProvider(projectId: number, name: string): Promise<{ name: string; webhook_url: string }> {
+    return this.request('POST', `/projects/${projectId}/feature-health/providers/`, { name });
+  }
+
   listHealthEvents(projectId: number): Promise<FeatureHealthEvent[]> {
     return this.list<FeatureHealthEvent>(`/projects/${projectId}/feature-health/events/`);
   }

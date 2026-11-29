@@ -6,7 +6,7 @@
 
 Built for Toggle Wars, Track 3: Build on Open Source Flagsmith. Everything here runs against a self-hosted, open-source Flagsmith started with one Docker Compose command.
 
-**Jump to:** [Quick start](#quick-start-about-10-minutes) · [Try the demo](#try-the-demo) · [How Flagsmith is used](#how-flagsmith-is-used) · [CLI and CI](#cli-and-ci) · [Troubleshooting](#troubleshooting)
+**Jump to:** [Quick start](#quick-start-about-5-minutes) · [Try the demo](#try-the-demo) · [How Flagsmith is used](#how-flagsmith-is-used) · [CLI and CI](#cli-and-ci) · [Troubleshooting](#troubleshooting)
 
 ![FlagLens showing flag state above each flag check, a stale flag and a missing flag](docs/images/overview.png)
 
@@ -34,6 +34,9 @@ The kill switch checks who still gets the flag, not just the environment default
 **Copy incident summary** puts a Markdown brief on the clipboard for Slack or an issue: the alert and its links, who still gets the flag, when it last changed, and permalinks to every line that reads it.
 
 ![Feature Health notification with Show in code, Turn off in Production and Copy summary](docs/images/incident-notification.png)
+
+### Alert rules for any flag, in one click
+Feature Health only helps if your monitoring knows which flag an alert is about. **Create a Prometheus alert rule** (in the flag's hover, its right-click menu in the sidebar, or the Command Palette) sets up the project's Alertmanager-compatible Feature Health provider if it is missing, then copies a ready rule and receiver: the `flagsmith_feature` and `flagsmith_environment` labels Flagsmith matches on, the exact environment name, the webhook URL and `send_resolved: true`, so the flag goes healthy again when the alert clears. You only write the query.
 
 ### Flag state where you read it
 A code lens above every flag check shows its state in the current environment with a one-click toggle and a ✓/✗ summary across all environments. Hover for every environment's state and value, tags, references and a dashboard link.
@@ -70,12 +73,13 @@ Publish where each flag is used to Flagsmith's Code References from a local chec
 | Kill switch that covers every override | Segment overrides (feature segments) and identity overrides, through both the classic and the v2 versioning APIs |
 | Override counts in hovers and the sidebar | Per-environment feature listing (`num_segment_overrides`, `num_identity_overrides`) |
 | "Changed 4 minutes before the alert" | Feature state `updated_at` compared with the Feature Health event time |
+| Alert rule for a flag | Feature Health providers API (the Grafana provider accepts Alertmanager webhooks) |
 | Publishing references | Code References API |
-| One-command local instance | Open-source Flagsmith Docker image |
+| One-command local instance and demo | Open-source Flagsmith Docker image; `setup.mjs` uses the sign-up, organisation, project, environment and API key endpoints |
 
 The same checks run in CI through the CLI, so a pull request that reads a flag missing from Flagsmith fails before it merges.
 
-## Quick start (about 10 minutes)
+## Quick start (about 5 minutes)
 
 You need Docker, Node.js 18 or later and VS Code 1.90 or later. Commands are the same on macOS, Linux and Windows unless marked.
 
@@ -86,37 +90,51 @@ cd self-hosted
 docker compose -p flaglens up -d
 ```
 
-**2. Create your account and key.** Open http://localhost:8000 and sign up; the first user becomes the admin. Create a project named `Toggle Wars Demo` (Flagsmith adds Development and Production environments). Then open Organisation settings, API Keys, and create a key.
+**2. Create the demo account, project and flags** with one command:
 
-**3. Load the demo flags.**
+```bash
+cd ../demo-app
+node setup.mjs
+```
+
+It waits for Flagsmith, signs up the admin account `admin@example.com` with a random password, creates the `Toggle Wars Demo` project with Development and Production, creates an organisation API key and loads the demo flags. At the end it prints the dashboard login and the key. Keep both private.
+
+<details>
+<summary>Prefer to click through the dashboard, or already have an account?</summary>
+
+To reuse an existing account, set `FLAGSMITH_ADMIN_EMAIL` and `FLAGSMITH_ADMIN_PASSWORD` before `node setup.mjs`.
+
+To do it by hand: open http://localhost:8000 and sign up (the first user becomes the admin), create a project named `Toggle Wars Demo`, then open Organisation settings, API Keys, and create a key. Then load the demo flags:
 
 ```bash
 # macOS and Linux
-cd ../demo-app
 export FLAGSMITH_API_KEY=<your key>
 node seed.mjs "Toggle Wars Demo"
 ```
 
 ```powershell
 # Windows PowerShell
-cd ..\demo-app
 $env:FLAGSMITH_API_KEY="<your key>"
 node seed.mjs "Toggle Wars Demo"
 ```
 
-**4. Install FlagLens.** Download `flaglens-v0.4.2.vsix` from the [latest release](https://github.com/DaZeDLooN/toggle-wars/releases/latest), then:
+</details>
+
+**3. Install FlagLens.** Download `flaglens-v0.5.0.vsix` from the [latest release](https://github.com/DaZeDLooN/toggle-wars/releases/latest), then:
 
 ```bash
-code --install-extension flaglens-v0.4.2.vsix
+code --install-extension flaglens-v0.5.0.vsix
 ```
 
 Or in VS Code: Extensions view, `...` menu, Install from VSIX. To build it yourself instead, see [Development](#development).
 
-**5. Connect.** Open the `demo-app` folder in VS Code, run **FlagLens: Connect to Flagsmith** from the Command Palette, keep `http://localhost:8000` and paste the key. The key goes into VS Code's secret storage (your OS keychain), never into settings or files.
+**4. Connect.** Open the `demo-app` folder in VS Code, run **FlagLens: Connect to Flagsmith** from the Command Palette, keep `http://localhost:8000` and paste the key that setup printed. The key goes into VS Code's secret storage (your OS keychain), never into settings or files.
 
 You should now see flag states above the checks in `demo-app/src/checkout.ts`. Carry on with the demo below.
 
 ### Try the demo
+
+The incident steps run scripts that need the key in your terminal; `setup.mjs` prints the line to paste (`export FLAGSMITH_API_KEY=...`, or `$env:FLAGSMITH_API_KEY="..."` in PowerShell).
 
 | Do this | You should see |
 |---|---|
@@ -127,9 +145,10 @@ You should now see flag states above the checks in `demo-app/src/checkout.ts`. C
 | Run `node simulate-incident.mjs unhealthy` in `demo-app` | Within 15 seconds: notification, red status bar, red line and a 🔥 "turn off in Production" lens. `new_checkout` is off by default in Production but on for the `internal_staff` segment, and FlagLens counts that as live |
 | Click the 🔥 lens | The dialog quotes the alert, says when the flag last changed, and shows "Still on for segment internal_staff" |
 | Confirm "Turn off for everyone in Production", then "Copy incident summary" | The default and the segment override are off; a Markdown incident brief is on your clipboard. Run `node simulate-incident.mjs healthy` to clear the alert and `node seed.mjs` to restore the demo |
+| Hover `new_checkout`, click **Alert rule**, choose Production | A YAML tab with a Prometheus rule and Alertmanager receiver for that flag, also on your clipboard |
 | Click the cloud icon in the Code audit view | Code references published; open the flag in Flagsmith to see them |
 
-`simulate-incident.mjs` plays the role of a monitoring tool. In production, Grafana, Alertmanager, Datadog or any system that can call a webhook sends the same request to the Feature Health webhook.
+`simulate-incident.mjs` plays the role of a monitoring tool. In production, Grafana, Alertmanager, Datadog or any system that can call a webhook sends the same request to the Feature Health webhook. For Prometheus and Alertmanager, hover a flag and click **Alert rule** to get the configuration.
 
 ## CLI and CI
 
@@ -165,7 +184,7 @@ flowchart LR
 ```
 flaglens/        VS Code extension and CLI (TypeScript, no runtime dependencies)
   src/           api client, scanner, editor features, views, CLI, tests
-demo-app/        a small storefront reading flags through three SDKs, seed and incident scripts
+demo-app/        a small storefront reading flags through three SDKs; setup, seed and incident scripts
 self-hosted/     Docker Compose for open-source Flagsmith (secrets via .env, see .env.example)
 docs/            screenshots and CI examples
 ```
@@ -191,6 +210,7 @@ docs/            screenshots and CI examples
 |---|---|
 | `docker compose` fails because port 8000 is in use | Free port 8000, or in `self-hosted/docker-compose.yml` change `"8000:8000"` to `"8080:8000"` and `FLAGSMITH_DOMAIN` to `localhost:8080`, then use http://localhost:8080 everywhere. |
 | FlagLens cannot reach Flagsmith | The containers may still be starting; wait 30 seconds. `docker ps` should list three containers whose names start with `flaglens`. |
+| `setup.mjs` says it could not create `admin@example.com` | That account already exists. Set `FLAGSMITH_ADMIN_EMAIL` and `FLAGSMITH_ADMIN_PASSWORD` to its login and run it again. |
 | `seed.mjs` says the project was not found | The name must match exactly, or pass your own project name as the argument. |
 | Windows: "npm.ps1 cannot be loaded" | PowerShell's execution policy blocks npm's script; use `npm.cmd` instead of `npm`. |
 | Windows PowerShell 5: "The token '&&' is not a valid statement separator" | Run the commands one per line, as written in this README. |

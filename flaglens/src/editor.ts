@@ -124,6 +124,7 @@ export class FlagHover implements vscode.HoverProvider {
         'flaglens.openInDashboard',
         'flaglens.killSwitch',
         'flaglens.copyIncidentSummary',
+        'flaglens.copyAlertRule',
       ],
     };
     md.supportHtml = false;
@@ -193,7 +194,10 @@ export class FlagHover implements vscode.HoverProvider {
     const url = this.store.featureUrl(feature);
     const link = url ? safeHttpUrl(url) : undefined;
     if (link) {
-      md.appendMarkdown(`[$(link-external) Open in Flagsmith](${link}) · served by ${codeSpan(instance)}`);
+      const ruleArgs = encodeURIComponent(JSON.stringify([{ key: feature.name }]));
+      md.appendMarkdown(
+        `[$(link-external) Open in Flagsmith](${link}) · [$(bell) Alert rule](command:flaglens.copyAlertRule?${ruleArgs}) · served by ${codeSpan(instance)}`,
+      );
     }
     return new vscode.Hover(md, ref.range);
   }

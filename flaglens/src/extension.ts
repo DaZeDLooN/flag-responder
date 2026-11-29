@@ -6,6 +6,7 @@ import { startLocalInstance } from './local';
 import { FlagStore, Incident, describe, reasonText } from './store';
 import { readGitInfo, repoRelative } from './gitInfo';
 import { LiveDetail, describeLive, incidentSummary, isLive } from './incident';
+import { alertRuleYaml } from './alertRule';
 import { KillResult } from './api';
 import { UsageIndex } from './usage';
 import { AuditTree, FlagItem, FlagsTree, MissingKeyItem } from './views';
@@ -370,6 +371,66 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   };
 
+  /**
+   * A Prometheus rule and Alertmanager receiver that report this flag's health to Flagsmith, so the
+   * kill switch has an alert to react to. Uses the project's "Grafana" Feature Health provider,
+   * which accepts Alertmanager webhooks, and offers to create it.
+   */
+  const copyAlertRule = async (arg: unknown) => {
+    if (!store.connected || !store.client || !store.project) {
+      return connect();
+    }
+    let feature = resolveFeature(arg);
+    if (!feature) {
+      const pick = await vscode.window.showQuickPick(
+        store.features.map((f) => ({ label: f.name, description: f.description ?? undefined, feature: f })),
+        { title: 'Alert rule for which flag?' },
+      );
+      if (!pick) {
+        return;
+      }
+      feature = pick.feature;
+    }
+    const explicitEnv = (arg as FlagArg | undefined)?.environmentKey;
+    let env = explicitEnv ? store.environments.find((e) => e.api_key === explicitEnv) : undefined;
+    if (!env) {
+      const ordered = [...store.environments].sort((a, b) => Number(/prod/i.test(b.name)) - Number(/prod/i.test(a.name)));
+      const pick = await vscode.window.showQuickPick(
+        ordered.map((e) => ({ label: e.name, env: e })),
+        { title: `Alert on "${feature.name}" in which environment?` },
+      );
+      if (!pick) {
+        return;
+      }
+      env = pick.env;
+    }
+    try {
+      const providers = await store.client.listHealthProviders(store.project.id);
+      let provider = providers.find((p) => p.name === 'Grafana');
+      if (!provider) {
+        const create = 'Create provider';
+        const answer = await vscode.window.showInformationMessage(
+          `"${store.project.name}" has no Grafana / Alertmanager Feature Health provider yet. Create one in Flagsmith?`,
+          { modal: true, detail: 'It gives Flagsmith a webhook URL that accepts Prometheus Alertmanager alerts.' },
+          create,
+        );
+        if (answer !== create) {
+          return;
+        }
+        provider = await store.client.createHealthProvider(store.project.id, 'Grafana');
+      }
+      const yaml = alertRuleYaml({ flag: feature.name, environment: env.name, webhookUrl: provider.webhook_url });
+      await vscode.env.clipboard.writeText(yaml);
+      const doc = await vscode.workspace.openTextDocument({ language: 'yaml', content: yaml });
+      await vscode.window.showTextDocument(doc, { preview: true });
+      void vscode.window.showInformationMessage(
+        `Alert rule for "${feature.name}" in ${env.name} copied and opened. Replace the example query, then add the rule to Prometheus and the receiver to Alertmanager.`,
+      );
+    } catch (err) {
+      void vscode.window.showErrorMessage(`FlagLens could not prepare the alert rule: ${describe(err)}`);
+    }
+  };
+
   const createFlag = async (keyArg?: unknown) => {
     if (!store.connected) {
       return connect();
@@ -431,6 +492,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('flaglens.killSwitch', killSwitch),
     vscode.commands.registerCommand('flaglens.showIncidents', showIncidents),
     vscode.commands.registerCommand('flaglens.copyIncidentSummary', copyIncidentSummary),
+    vscode.commands.registerCommand('flaglens.copyAlertRule', copyAlertRule),
     store.onIncident((i) => void onIncident(i)),
     vscode.commands.registerCommand('flaglens.openInDashboard', (arg: unknown) => {
       const feature = resolveFeature(arg);
