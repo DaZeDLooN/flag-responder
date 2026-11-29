@@ -1,8 +1,12 @@
 # FlagLens: self-hosted Flagsmith, inside your editor
 
+[![CI](https://github.com/DaZeDLooN/toggle-wars/actions/workflows/ci.yml/badge.svg)](https://github.com/DaZeDLooN/toggle-wars/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/DaZeDLooN/toggle-wars)](https://github.com/DaZeDLooN/toggle-wars/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **FlagLens is a VS Code extension and CLI that connects your code to your own Flagsmith instance.** It shows every flag's live state above the line that checks it, catches flag keys that do not exist before they ship, and turns a Feature Health alert from production into a red line on the exact `if` statement. From there, one confirmed click turns the flag off for everyone, segment and identity overrides included, and a second click copies an incident summary for your team.
 
 Built for Toggle Wars, Track 3: Build on Open Source Flagsmith. Everything here runs against a self-hosted, open-source Flagsmith started with one Docker Compose command.
+
+**Jump to:** [Quick start](#quick-start-about-10-minutes) · [Try the demo](#try-the-demo) · [How Flagsmith is used](#how-flagsmith-is-used) · [CLI and CI](#cli-and-ci) · [Troubleshooting](#troubleshooting)
 
 ![FlagLens showing flag state above each flag check, a stale flag and a missing flag](docs/images/overview.png)
 
@@ -20,14 +24,6 @@ Hosted flag services already ship editor extensions ([LaunchDarkly](https://gith
 
 ## What FlagLens does
 
-### Flag state where you read it
-A code lens above every flag check shows its state in the current environment with a one-click toggle and a ✓/✗ summary across all environments. Hover for every environment's state and value, tags, references and a dashboard link.
-
-![Hover table showing new_checkout across environments](docs/images/hover.png)
-
-### Missing flags caught before they ship
-Keys that do not exist in Flagsmith are underlined with a "did you mean" quick fix, or created in Flagsmith from the editor. Stale flags are faded with a hint to remove them.
-
 ### Alert-to-line kill switch
 When a Feature Health provider reports a flag unhealthy, FlagLens notifies you, opens the exact check and turns the status bar red. It also says when the flag last changed relative to the alert ("changed 4 minutes before the alert"), the first question in any flag incident.
 
@@ -38,6 +34,14 @@ The kill switch checks who still gets the flag, not just the environment default
 **Copy incident summary** puts a Markdown brief on the clipboard for Slack or an issue: the alert and its links, who still gets the flag, when it last changed, and permalinks to every line that reads it.
 
 ![Feature Health notification with Show in code, Turn off in Production and Copy summary](docs/images/incident-notification.png)
+
+### Flag state where you read it
+A code lens above every flag check shows its state in the current environment with a one-click toggle and a ✓/✗ summary across all environments. Hover for every environment's state and value, tags, references and a dashboard link.
+
+![Hover table showing new_checkout across environments](docs/images/hover.png)
+
+### Missing flags caught before they ship
+Keys that do not exist in Flagsmith are underlined with a "did you mean" quick fix, or created in Flagsmith from the editor. Stale flags are faded with a hint to remove them.
 
 ### Production guard
 Any toggle in an environment named like "prod" needs confirmation, and the status bar turns amber while you are looking at production.
@@ -71,34 +75,46 @@ Publish where each flag is used to Flagsmith's Code References from a local chec
 
 The same checks run in CI through the CLI, so a pull request that reads a flag missing from Flagsmith fails before it merges.
 
-## Quick start (about 5 minutes)
+## Quick start (about 10 minutes)
 
-Requirements: Docker, Node.js 18 or later, VS Code 1.90 or later.
+You need Docker, Node.js 18 or later and VS Code 1.90 or later. Commands are the same on macOS, Linux and Windows unless marked.
+
+**1. Start open-source Flagsmith** (pinned to 2.295.2) on http://localhost:8000. The first start downloads the images, so give it a few minutes.
 
 ```bash
-# 1. Self-hosted Flagsmith (open source, pinned to 2.295.2) on http://localhost:8000
 cd self-hosted
 docker compose -p flaglens up -d
 ```
 
-2. Open http://localhost:8000, sign up (the first user becomes admin), create a project called `Toggle Wars Demo`, then create an Organisation API key (Organisation settings, API Keys).
+**2. Create your account and key.** Open http://localhost:8000 and sign up; the first user becomes the admin. Create a project named `Toggle Wars Demo` (Flagsmith adds Development and Production environments). Then open Organisation settings, API Keys, and create a key.
+
+**3. Load the demo flags.**
 
 ```bash
-# 3. Seed the demo flags
+# macOS and Linux
 cd ../demo-app
-export FLAGSMITH_API_KEY=<organisation key>      # PowerShell: $env:FLAGSMITH_API_KEY="<key>"
+export FLAGSMITH_API_KEY=<your key>
 node seed.mjs "Toggle Wars Demo"
-
-# 4. Build and install the extension
-cd ../flaglens
-npm ci && npm run compile && npx vsce package --no-dependencies -o flaglens.vsix
-code --install-extension flaglens.vsix
-code ../demo-app
 ```
 
-5. In VS Code run **FlagLens: Connect to Flagsmith**, keep `http://localhost:8000` and paste the key. It is stored in VS Code's secret storage (your OS keychain), never in settings or files.
+```powershell
+# Windows PowerShell
+cd ..\demo-app
+$env:FLAGSMITH_API_KEY="<your key>"
+node seed.mjs "Toggle Wars Demo"
+```
 
-Prefer not to build? Download the `.vsix` from the [latest release](https://github.com/DaZeDLooN/toggle-wars/releases/latest), install it with `code --install-extension <file>.vsix` (or Extensions view, `...` menu, Install from VSIX), and open `demo-app`. Every CI run also attaches a freshly built `.vsix` under the Actions tab.
+**4. Install FlagLens.** Download `flaglens-v0.4.2.vsix` from the [latest release](https://github.com/DaZeDLooN/toggle-wars/releases/latest), then:
+
+```bash
+code --install-extension flaglens-v0.4.2.vsix
+```
+
+Or in VS Code: Extensions view, `...` menu, Install from VSIX. To build it yourself instead, see [Development](#development).
+
+**5. Connect.** Open the `demo-app` folder in VS Code, run **FlagLens: Connect to Flagsmith** from the Command Palette, keep `http://localhost:8000` and paste the key. The key goes into VS Code's secret storage (your OS keychain), never into settings or files.
+
+You should now see flag states above the checks in `demo-app/src/checkout.ts`. Carry on with the demo below.
 
 ### Try the demo
 
@@ -118,7 +134,9 @@ Prefer not to build? Download the `.vsix` from the [latest release](https://gith
 ## CLI and CI
 
 ```bash
-cd flaglens && npm ci && npm run compile
+cd flaglens
+npm ci
+npm run compile
 node out/cli.js scan --dir ../demo-app                       # offline: every flag key found
 node out/cli.js check --dir ../demo-app --project "Toggle Wars Demo"
 node out/cli.js publish-refs --dir ../demo-app --project "Toggle Wars Demo"
@@ -138,7 +156,7 @@ flowchart LR
   api --> stack[(Self-hosted stack: API and dashboard, task processor, Postgres)]
 ```
 
-- The scanner recognises the call shapes of the JavaScript, React, Node, Python, Go, Java, .NET, Ruby and PHP SDKs (`isFeatureEnabled`, `hasFeature`, `getFeatureValue`, `is_feature_enabled`, `useFlags([...])` and more). Teams with wrappers add their own patterns with `flaglens.extraPatterns`.
+- The scanner reads JavaScript, TypeScript, Vue, Svelte, Python, Go, Java, Kotlin, C#, Ruby, PHP, Swift, Dart and Rust files and recognises the Flagsmith SDKs' call shapes (`isFeatureEnabled`, `hasFeature`, `getFeatureValue`, `is_feature_enabled`, `useFlags([...])` and more). Teams with wrappers add their own patterns with `flaglens.extraPatterns`.
 - FlagLens polls the Admin API every 15 seconds (configurable), four times less often while VS Code is in the background, and catches up as soon as you return. It retries with backoff when the instance is slow or still starting. Override details are fetched only for flags with an open alert.
 - Toggles use the versioned-environments API automatically when an environment has feature versioning enabled.
 
@@ -167,14 +185,28 @@ docs/            screenshots and CI examples
 - Flagsmith's Code References API currently accepts only `github` as the provider, so permalinks to other hosts may not resolve, although references still appear in Flagsmith.
 - The CLI needs network access to the Flagsmith instance, so a CI job checking a laptop-only instance will not reach it.
 
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `docker compose` fails because port 8000 is in use | Free port 8000, or in `self-hosted/docker-compose.yml` change `"8000:8000"` to `"8080:8000"` and `FLAGSMITH_DOMAIN` to `localhost:8080`, then use http://localhost:8080 everywhere. |
+| FlagLens cannot reach Flagsmith | The containers may still be starting; wait 30 seconds. `docker ps` should list three containers whose names start with `flaglens`. |
+| `seed.mjs` says the project was not found | The name must match exactly, or pass your own project name as the argument. |
+| Windows: "npm.ps1 cannot be loaded" | PowerShell's execution policy blocks npm's script; use `npm.cmd` instead of `npm`. |
+| Windows PowerShell 5: "The token '&&' is not a valid statement separator" | Run the commands one per line, as written in this README. |
+| A Feature Health alert takes a while to show | FlagLens polls every 15 seconds; set `flaglens.pollSeconds` as low as 5 for demos. |
+
 ## Development
 
 ```bash
 cd flaglens
 npm ci
-npm test          # compile and run the unit tests
-npm run dev       # open VS Code with FlagLens loaded from source and the demo app as workspace
+npm test            # compile and run the unit tests
+npm run package     # build flaglens-<version>.vsix
+npm run dev         # open VS Code with FlagLens loaded from source and the demo app as workspace
 ```
+
+On Windows PowerShell, use `npm.cmd` if `npm` is blocked by the execution policy.
 
 ## License
 
